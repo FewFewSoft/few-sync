@@ -1,0 +1,27 @@
+[project]
+name = "few-sync"
+version = "1.0.0"
+description = "rsync for sandboxed development, with a seat belt included."
+requires-python = ">=3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.scripts]
+few-sync = "few_sync.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.13,<0.15"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["pytest", "ruff", "ty"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

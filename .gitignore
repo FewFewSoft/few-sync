@@ -1,0 +1,13 @@
+/conf/
+/data/
+/.venv/
+/.pytest_cache/
+/.ruff_cache/
+/.ty_cache/
+/dist/
+/build/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.coverage
+.few-sync.jsonc

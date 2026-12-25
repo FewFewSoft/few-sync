@@ -1,0 +1,42 @@
+{
+  // Optional executable paths; omit to use PATH.
+  // "rsync": "rsync",
+  // "ssh": "ssh",
+
+  // Replace the required SSH host.
+  "remote": {
+    "host": "user@sync.example.org",
+    // "root": "~/",
+  },
+
+  // Example global exclusions. Review for your projects.
+  // "exclude": [
+    // ".env",
+    // ".env.*",
+    // "*.pem",
+    // "*.key",
+    // "id_rsa",
+    // "id_ed25519",
+    // ".ssh/",
+    // ".vscode/",
+    // "__pycache__/",
+    // ".mypy_cache/",
+    // ".venv/",
+    // ".ruff_cache/",
+    // ".pytest_cache/",
+    // "dist/",
+    // "node_modules/",
+    // Optional machine-specific directories; uncomment if appropriate.
+    // "conf/",
+    // "data/",
+  // ],
+
+  // True disables only the native .git and .few-sync.jsonc exclusions.
+  // The mirror can replace or delete Git metadata and the current project marker.
+  // "unsafe": false,
+
+  // "backups": {
+    // "enabled": true,
+    // "retention": 10,
+  // },
+}
