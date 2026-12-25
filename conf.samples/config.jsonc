@@ -1,0 +1,10 @@
+{
+  // Omit executable paths to use PATH.
+  "rsync": "/usr/bin/rsync",
+  "ssh": "/usr/bin/ssh",
+  "exclude": ["__pycache__/", "*.tmp"],
+  "backups": {
+    "enabled": true,
+    "retention": 10,
+  },
+}

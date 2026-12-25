@@ -1,0 +1,7 @@
+{
+  "remote": {
+    "host": "user@sync.example.org",
+    "path": "/srv/projects/example",
+  },
+  "exclude": ["build/"],
+}
