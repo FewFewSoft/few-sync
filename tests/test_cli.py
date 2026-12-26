@@ -78,13 +78,39 @@ def test_native_coverage_when_unsafe():
 def test_conservative_conversion(capsys):
     from few_sync.exclusions import convert
 
-    assert convert("# comment\n\ncache/\n!cache/keep\nother\n") == ()
+    assert convert("# comment\n\ncache/\n!cache/keep\nother\n") == ("other",)
     report = capsys.readouterr().out
-    assert "Line 3 'cache/'" in report and "Line 4 '!cache/keep'" in report and "Line 5 'other'" in report
+    assert "Line 3 'cache/'" in report and "Line 4 '!cache/keep'" in report and "Line 5 'other'" not in report
     assert convert("ok\n\\!literal\n**/logs\nname \n../dir\n-bad\n") == ("ok",)
     report = capsys.readouterr().out
     assert "Unsafe exclude pattern: -bad" in report
     assert all(f"Line {number}" in report for number in range(2, 7))
+
+
+def test_negation_disjoint_paths(capsys):
+    from few_sync.exclusions import convert
+
+    rules = "__pycache__/\n.venv/\n/conf/config.json\nsamples/\n/samples/\n!/samples/*.pdf\n.venv/\n"
+    assert convert(rules) == ("__pycache__/", ".venv/", "/conf/config.json")
+    report = capsys.readouterr().out
+    assert report.count("possible interaction with a negation") == 2
+    assert "Line 6 '!/samples/*.pdf': unsupported negation" in report
+    assert "Redundant rules: 1" in report
+
+
+def test_multiple_negations():
+    from few_sync.exclusions import convert
+
+    rules = "!/src/cache/keep\n!/samples/*.pdf\n/src/\ncache/\nkeep\nfile.pdf\n/samples/file.pdf/sub\n"
+    rules += "/cache/\n/file.pdf\n/src/cache2/\n/samples-old/\nsamples/notes\n*.txt\n-bad\n"
+    assert convert(rules) == ("/cache/", "/file.pdf", "/src/cache2/", "/samples-old/", "/samples/notes")
+
+
+@pytest.mark.parametrize("negation", ["!keep", "!*.pdf", "!/a/**/keep", "!/a*/keep", "!/a/[ab]", r"!/a/keep\ "])
+def test_uncertain_negation(negation):
+    from few_sync.exclusions import convert
+
+    assert convert(f"other/\n{negation}\n/conf/config.json\n") == ()
 
 
 @pytest.mark.parametrize("shell", ["fish", "bash", "zsh", "unknown"])

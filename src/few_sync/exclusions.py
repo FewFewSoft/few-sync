@@ -9,6 +9,36 @@ from .manifest import PROTECTED
 from .presentation import message
 
 _LITERAL = re.compile(r"/?(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+/?")
+_FINAL_COMPONENT = re.compile(r"[A-Za-z0-9_.?*-]+")
+
+
+def _negation_matcher(line: str) -> tuple[list[str], re.Pattern[str]] | None:
+    path = line[1:].removesuffix("/")
+    if "/" not in path or "**" in path:
+        return None
+    components = path.removeprefix("/").split("/")
+    final = components.pop()
+    if not _FINAL_COMPONENT.fullmatch(final) or {".", ".."}.intersection([*components, final]):
+        return None
+    if any(not _LITERAL.fullmatch(part) for part in components):
+        return None
+    glob = re.escape(final).replace(r"\*", ".*").replace(r"\?", ".")
+    return components, re.compile(glob)
+
+
+def _disjoint(candidate: str, negation: tuple[list[str], re.Pattern[str]] | None) -> bool:
+    if negation is None:
+        return False
+    prefix, final = negation
+    path = candidate.removesuffix("/")
+    if not path.startswith("/"):
+        # A basename can match an ancestor, the target, or a descendant of a directory target.
+        return path not in prefix and not final.fullmatch(path)
+
+    parts = path[1:].split("/")
+    if any(left != right for left, right in zip(parts, prefix, strict=False)):
+        return True
+    return len(parts) > len(prefix) and not final.fullmatch(parts[len(prefix)])
 
 
 def _covers(pattern: str, candidate: str) -> bool:
@@ -42,14 +72,12 @@ def convert(
         if line.strip(" ") and not line.startswith("#")
     ]
     # A later exception can depend on which parent directories were excluded.
-    negated = any(line.startswith("!") for _, line in lines)
+    negations = [_negation_matcher(line) for _, line in lines if line.startswith("!")]
     candidates = []
     rejected = []
     for number, line in lines:
         if line.startswith("!"):
             reason = "unsupported negation"
-        elif negated:
-            reason = "possible interaction with a negation"
         elif not _LITERAL.fullmatch(line):
             reason = "only simple literal paths are supported"
         elif {".", ".."}.intersection(line.split("/")):
@@ -60,13 +88,16 @@ def convert(
             pattern = line
             if "/" in line.removesuffix("/") and not line.startswith("/"):
                 pattern = "/" + line
-            try:
-                _exclude([pattern])
-            except ValueError as error:
-                reason = str(error)
+            if not all(_disjoint(pattern, negation) for negation in negations):
+                reason = "possible interaction with a negation"
             else:
-                candidates.append(pattern)
-                continue
+                try:
+                    _exclude([pattern])
+                except ValueError as error:
+                    reason = str(error)
+                else:
+                    candidates.append(pattern)
+                    continue
         rejected.append(f"  Line {number} {line!r}: {reason}")
 
     patterns = tuple(dict.fromkeys(candidates))
