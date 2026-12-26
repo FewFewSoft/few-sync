@@ -231,6 +231,7 @@ def sync(paths: Paths, *, requested: str, dry_run: bool, force: bool) -> int:
     global_missing = not exists(paths.config)
     marker_missing = project is None
     if dry_run and (global_missing or marker_missing):
+        assert marker is not None
         missing = [str(path) for path in (paths.config, marker) if not exists(path)]
         if global_missing:
             missing.append("remote.host")
@@ -239,10 +240,7 @@ def sync(paths: Paths, *, requested: str, dry_run: bool, force: bool) -> int:
         message("info", f"Missing global configuration: {paths.config}", sys.stdout)
     if marker_missing and not importing:
         message("info", f"Missing local marker: {marker}", sys.stdout)
-        print("If both projects exist, the requested mirror deletes destination-only entries except exclusions and protected paths.")
-    if marker_missing:
-        confirm("Initialize project?", default_yes=True)
-    elif global_missing:
+    if global_missing and not marker_missing:
         confirm(f"Create global configuration at {paths.config}?")
     if global_missing:
         settings = defaults(paths)
@@ -291,10 +289,6 @@ def sync(paths: Paths, *, requested: str, dry_run: bool, force: bool) -> int:
     push = remote_missing if bootstrap else requested == "push"
     if not (right if push else left).writable or (marker_missing and not left.writable):
         raise PermissionError("Cannot write destination or local marker")
-    if marker_missing and not local_missing:
-        imported = exclusions.offer_import(root, settings.exclude, native=settings.native_exclusions)
-        raw = ProjectConfig(raw.host, raw.path, imported)
-        project = Endpoint(host, resolved, raw.exclude)
     direction = "push" if push else "pull"
     label = f"{root} <-> {project.host}:{project.path}"
     rsync = transfer.executable(settings.rsync) if not both_missing else ""
@@ -314,15 +308,31 @@ def sync(paths: Paths, *, requested: str, dry_run: bool, force: bool) -> int:
         elif bootstrap:
             print(f"Initial {direction} from the existing project without deletion.")
             if direction != requested:
-                message("warning", f"Reversing requested {requested} to {direction} for this operation only.", sys.stdout)
-        else:
-            print(f"Mirror {direction}: delete destination-only entries except exclusions and protected paths.")
+                message(
+                    "warning", f"Reversing requested {requested} to {direction} for this operation only.", sys.stdout
+                )
         if dry_run:
             return 0
+        if marker_missing:
+            if bootstrap:
+                confirm("Initialize project?", default_yes=True)
+            else:
+                message(
+                    "warning",
+                    "Both projects already exist. Destination-only entries will be deleted, "
+                    "except excluded and protected paths.",
+                    sys.stdout,
+                )
+                confirm("Initialize project and synchronize?")
         if bootstrap and not both_missing and direction != requested:
             confirm(f"Reverse {requested} to {direction}?")
         elif not marker_missing:
             confirm("Create missing directories?", default_yes=True)
+
+    if marker_missing and not local_missing:
+        imported = exclusions.offer_import(root, settings.exclude, native=settings.native_exclusions)
+        raw = ProjectConfig(raw.host, raw.path, imported)
+        project = Endpoint(host, resolved, raw.exclude)
 
     def verify() -> None:
         if resolve_paths(project=root) != paths or exists(paths.config) == global_missing:

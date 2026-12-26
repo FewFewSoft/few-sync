@@ -693,7 +693,15 @@ def test_assisted_bootstrap(trees, requested):
     marker.unlink()
     remote.rmdir()
     (local / "data").write_text("original")
-    answers = f"\nalias\n{remote}\n"
+    preferences = f"alias\n{remote}\n"
+    for refusal in ("", "n\n"):
+        result = assisted(requested, answers=preferences + refusal)
+        assert result.returncode == 1
+        assert result.stdout.endswith("Initialize project? [Y/n] ")
+        assert result.stdout.index("Create remote directory:") < result.stdout.index("Initialize project?")
+        assert "Both projects already exist" not in result.stdout
+        assert not marker.exists() and not remote.exists()
+    answers = preferences + "\n"
     if requested == "pull":
         for refusal in ("", "n\n", "\n"):
             result = assisted(requested, answers=answers + refusal)
@@ -709,6 +717,23 @@ def test_assisted_bootstrap(trees, requested):
     assert not (remote / marker.name).exists()
 
 
+def test_both_missing(trees, monkeypatch):
+    from few_sync import bootstrap, paths
+
+    local, remote, _ = trees
+    monkeypatch.chdir(local.parent)
+    (local / paths.MARKER).unlink()
+    local.rmdir()
+    remote.rmdir()
+    project = paths.resolve_paths(project=local)
+    answers = iter(["alias", str(remote), ""])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    monkeypatch.setattr(transfer, "transfer", lambda *args, **kwargs: pytest.fail("Unexpected transfer"))
+    assert bootstrap.sync(project, requested="pull", dry_run=False, force=False) == 0
+    assert (local / paths.MARKER).is_file()
+    assert remote.is_dir() and not list(remote.iterdir())
+
+
 def test_first_sync_global_and_marker(trees, monkeypatch):
     local, remote, config = trees
     ssh = Path(json.loads(config.read_text())["ssh"])
@@ -720,27 +745,58 @@ def test_first_sync_global_and_marker(trees, monkeypatch):
     (local / "file").touch()
     (remote / "old").touch()
     assert run("push", "--dry-run").returncode == 1
-    for refusal in ("", "n\n"):
-        result = assisted("push", answers=refusal)
+    preferences = f"\nalias\n{remote}\n"
+    warning = (
+        "Both projects already exist. Destination-only entries will be deleted, "
+        "except excluded and protected paths."
+    )
+    prompt = "Initialize project and synchronize? [y/N] "
+    for refusal in ("", "n\n", "\n"):
+        result = assisted("push", answers=preferences + refusal)
         assert result.returncode == 1
-        assert result.stdout.endswith("Initialize project? [Y/n] ")
+        assert result.stdout.endswith(f"{warning}\n{prompt}")
         assert str(config) in result.stdout and str(marker) in result.stdout
-        assert "mirror" in result.stdout and result.stdout.count("?") == 1
-        assert not config.exists() and not marker.exists()
-    for answers in ("y\n", "y\n\n-bad\n/path\n"):
+        assert result.stdout.count(warning) == 1 and "mirror" not in result.stdout.lower()
+        assert not config.exists() and not marker.exists() and (remote / "old").exists()
+    for answers in ("", "\n", "\n-bad\n/path\n"):
         assert assisted("push", answers=answers).returncode == 1
         assert not config.exists() and not marker.exists()
-    result = assisted("push", answers=f"\n\nalias\n{remote}\n")
+    result = assisted("push", answers=preferences + "y\n")
     assert result.returncode == 0, result.stderr
-    assert "Mirror push" in result.stdout
-    prompts = ["Initialize project? [Y/n]", "Enable backups? [Y/n]", "SSH host:", "Remote path", "Direction:"]
-    assert [result.stdout.index(prompt) for prompt in prompts] == sorted(result.stdout.index(p) for p in prompts)
+    prompts = ["Enable backups? [Y/n]", "SSH host:", "Remote path", "Local:", "Remote:", "Direction:", warning, prompt]
+    assert [result.stdout.index(p) for p in prompts] == sorted(result.stdout.index(p) for p in prompts)
     assert result.stdout.count("?") == 2
     assert json.loads(config.read_text())["backups"] == {"enabled": True, "retention": 10}
     assert json.loads(config.read_text())["remote"] == {"host": "alias"}
     assert json.loads(marker.read_text()) == {"remote": {"path": str(remote)}}
     assert (remote / "file").exists() and not (remote / "old").exists()
     assert list(config.parent.parent.glob("data/backups/*/files/old"))
+
+
+def test_interactive_initialization_warning(trees, monkeypatch, capsys):
+    local, remote, _ = trees
+    marker = local / ".few-sync.jsonc"
+    marker.unlink()
+    (local / ".gitignore").write_text("skip\n")
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    monkeypatch.setattr("sys.argv", ["few-sync", "pull", "--force"])
+    answers = iter(["alias", str(remote), ""])
+    prompts = []
+
+    def answer(prompt):
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr("builtins.input", answer)
+    assert cli.main() == 1
+    assert prompts[-1] == "Initialize project and synchronize? [y/N] "
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "⚠️ Both projects already exist. Destination-only entries will be deleted, "
+        "except excluded and protected paths."
+    )
+    assert not marker.exists() and not list(remote.iterdir())
 
 
 @pytest.mark.parametrize("direction", ["push", "pull"])
@@ -821,7 +877,7 @@ def test_failed_probe_is_not_absence(trees, kind):
     else:
         ssh = Path(json.loads(config.read_text())["ssh"])
         ssh.write_text("#!/bin/sh\n" + ("exit 255\n" if kind == "ssh" else "echo absent\n"))
-    result = assisted("push", answers=f"\nalias\n{remote}\n")
+    result = assisted("push", answers=f"alias\n{remote}\n")
     assert result.returncode == 1 and "[y/N]" not in result.stdout
     assert "Traceback" not in result.stderr
     assert not marker.exists() and not remote.is_dir()
@@ -849,7 +905,7 @@ def test_change_during_confirmation(trees, monkeypatch, change):
     marker = local / ".few-sync.jsonc"
     marker.unlink()
     remote.rmdir()
-    answers = iter(["", "alias", str(remote)])
+    answers = iter(["alias", str(remote), "y"])
 
     def answer(prompt):
         if "[y/N]" not in prompt:
@@ -926,7 +982,7 @@ def test_bootstrap_with_nested_projects(trees, monkeypatch):
     (nested / marker.name).write_text(json.dumps({"remote": {"host": "alias", "path": str(remote / "nested")}}))
     (nested / "file").write_text("content")
     shutil.copy(example, remote.parent / marker.name)
-    result = assisted("push", answers=f"\nalias\n{remote}\n")
+    result = assisted("push", answers=f"alias\n{remote}\ny\n")
     assert result.returncode == 0, result.stderr
     assert (remote / "nested/file").read_text() == "content"
     assert example.is_file() and (nested / marker.name).is_file()
@@ -995,8 +1051,8 @@ def test_empty_source_prompt_is_separate_from_marker(trees):
     local, remote, _ = trees
     (local / ".few-sync.jsonc").unlink()
     (remote / "valuable").touch()
-    result = assisted("push", answers=f"\nalias\n{remote}\nn\n")
-    assert result.returncode == 1 and result.stdout.count("[y/N]") == 1 and result.stdout.count("[Y/n]") == 1
+    result = assisted("push", answers=f"alias\n{remote}\ny\nn\n")
+    assert result.returncode == 1 and result.stdout.count("[y/N]") == 2 and "Empty source" in result.stdout
     assert (local / ".few-sync.jsonc").exists()
     assert (remote / "valuable").exists()
 
@@ -1020,10 +1076,10 @@ def test_remote_project_resolution(trees, monkeypatch, value):
     preview = run(*args, "--dry-run")
     assert preview.returncode == 1 and str(marker) in preview.stderr
     assert not marker.exists() and not (local / "demo").exists()
-    answers = f"\nalias\n{value}\n"
+    answers = f"alias\n{value}\ny\n"
     result = assisted(*args, answers=answers)
     assert result.returncode == 0, result.stderr
-    assert "Mirror pull" in result.stdout
+    assert "Direction: pull" in result.stdout
     assert json.loads(marker.read_text())["remote"] == {"host": "alias", "path": str(target)}
     assert (root / "data").exists()
     child = root / "child"
@@ -1039,7 +1095,7 @@ def test_remote_project_resolution(trees, monkeypatch, value):
 def test_invalid_remote_project(trees, value):
     local, remote, _ = trees
     (local / ".few-sync.jsonc").unlink()
-    assert assisted("pull", answers=f"\nalias\n{value}\n").returncode == 1
+    assert assisted("pull", answers=f"alias\n{value}\n").returncode == 1
     assert not list(local.iterdir()) and not list(remote.iterdir())
 
 
@@ -1057,7 +1113,7 @@ def test_remote_default(trees, monkeypatch):
     (target / "file").touch()
     ssh = Path(json.loads(config.read_text())["ssh"])
     ssh.write_text(ssh.read_text().replace("exec /bin/sh", f'export HOME="{home}"\nexec /bin/sh'))
-    result = assisted("pull", answers="\nalias\n\n")
+    result = assisted("pull", answers="alias\n\ny\n")
     assert result.returncode == 0, result.stderr
     assert "[~/few-sync]" in result.stdout
     assert json.loads(marker.read_text()) == {"remote": {"host": "alias"}}
@@ -1087,7 +1143,7 @@ def test_first_transfer_with_import(trees, direction):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     (dest / "item").write_text("keep")
-    result = assisted(direction, answers=f"\nalias\n{remote}\n\n")
+    result = assisted(direction, answers=f"alias\n{remote}\ny\n\n")
     assert result.returncode == 0, result.stderr
     assert "Proceed with this plan?" not in result.stdout
     preview, _ = result.stdout.split("Import these exclusions? [Y/n]")
@@ -1113,7 +1169,7 @@ def test_import_cancel_and_decline(trees):
     (local / ".gitignore").write_text("file\n")
     (local / ".gitignore").chmod(0o600)
     (local / "file").touch()
-    answers = f"\nalias\n{remote}\n"
+    answers = f"alias\n{remote}\ny\n"
     assert run("push", "--dry-run").returncode == 1
     cancelled = assisted("push", answers=answers)
     assert cancelled.returncode == 1 and "PROPOSED exclusions" in cancelled.stdout
@@ -1139,7 +1195,7 @@ def test_unsafe_ignore(trees, kind):
     else:
         path.write_bytes(b"\xff")
         path.chmod(0o600)
-    result = assisted("push", answers=f"\nalias\n{remote}\ny\n")
+    result = assisted("push", answers=f"alias\n{remote}\ny\n")
     if kind in ("link", "fifo"):
         assert result.returncode == 0 and "Skipping .gitignore" in result.stdout
         assert "exclude" not in json.loads(marker.read_text())
@@ -1443,7 +1499,7 @@ def test_checkout_import_and_new_storage(trees, monkeypatch, direction):
     (source / "skip").touch()
     (source / "keep").touch()
     (dest / "obsolete").touch()
-    answers = iter(["", "alias", str(remote), "y"])
+    answers = iter(["alias", str(remote), "y", "y"])
     monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
     assert cli.main() == 0
     assert json.loads(marker.read_text())["exclude"] == ["skip", ".gitignore", "/conf", "/data"]
@@ -1511,7 +1567,7 @@ def test_initial_pull_import(trees, monkeypatch, capsys, answer):
     target = parent / remote.name
     marker = target / ".few-sync.jsonc"
     monkeypatch.setattr("sys.argv", ["few-sync", "pull"])
-    answers = iter(["", "alias", remote.name])
+    answers = iter(["alias", remote.name, "y"])
 
     def prompt(question):
         if "Import these exclusions" in question:
@@ -1698,7 +1754,7 @@ def test_dynamic_host_for_new_marker(trees, answer, expected):
     config.write_text(json.dumps(settings))
     (local / ".gitignore").write_text("cache/log\n.git\n.few-sync.jsonc\n*.bak\n")
     (local / ".gitignore").chmod(0o600)
-    result = assisted("push", answers=f"\n{answer}\n{remote}\n")
+    result = assisted("push", answers=f"{answer}\n{remote}\ny\n")
     assert result.returncode == 0, result.stderr
     assert "SSH host [user@alias]" in result.stdout
     assert "Redundant rules: 3" in result.stdout and "Line 4" in result.stdout
@@ -1831,7 +1887,7 @@ def test_inherited_bootstrap(trees, monkeypatch, choice):
     if choice == "absolute":
         choice = str(remote)
     (remote / "file").touch()
-    result = assisted("pull", answers=f"\n\n{choice}\n")
+    result = assisted("pull", answers=f"\n{choice}\ny\n")
     assert result.returncode == 0, result.stderr
     assert json.loads(marker.read_text()) == {}
     assert (local / "file").exists()
@@ -1910,7 +1966,7 @@ def test_initial_pull_import_inherited_path(trees, monkeypatch, host):
     (remote / ".gitignore").write_text("skip\n")
     (remote / "skip").touch()
     monkeypatch.chdir(Path.home())
-    result = assisted("pull", answers=f"\n{host}\n{remote.name}\n\n")
+    result = assisted("pull", answers=f"{host}\n{remote.name}\n\n\n")
     assert result.returncode == 0, result.stderr
     target = Path.home() / remote.name
     assert (target / "skip").is_file()
@@ -2021,7 +2077,7 @@ def test_unsafe_initial_pull_import(trees, monkeypatch, change):
 
     monkeypatch.setattr(transfer, "run", change_after_pull)
     monkeypatch.setattr("sys.argv", ["few-sync", "pull"])
-    answers = iter(["", "alias", remote.name, "y"])
+    answers = iter(["alias", remote.name, "y", "y"])
     monkeypatch.setattr("builtins.input", lambda question: next(answers))
     assert cli.main() == 0
     if change == "delete":
@@ -2050,7 +2106,7 @@ def test_unsafe_import_before_push(trees, monkeypatch):
     (local / ".git").mkdir()
     (local / ".git/data").touch()
     monkeypatch.setattr("sys.argv", ["few-sync", "push"])
-    answers = iter(["", "alias", str(remote), "y"])
+    answers = iter(["alias", str(remote), "y", "y"])
     monkeypatch.setattr("builtins.input", lambda question: next(answers))
     assert cli.main() == 0
     assert json.loads(marker.read_text())["exclude"] == [".git", marker.name]
@@ -2227,8 +2283,9 @@ def test_home_requires_project(trees, monkeypatch, args):
     assert not (Path.home() / ".few-sync.jsonc").exists()
 
 
-@pytest.mark.parametrize("answers", ["n\n", "", "\n", "\n\n", "\n\n\n", "\n\n.", "\n\n..", "\n\n.git",
-                                     "\n\n/a", "\n\na/b", "\n\na/", "\n\n~/a", "\n\na;id", "\n\na\\b"])
+@pytest.mark.parametrize(
+    "answers", ["", "\n", "\n\n", "\n.", "\n..", "\n.git", "\n/a", "\na/b", "\na/", "\n~/a", "\na;id", "\na\\b"]
+)
 def test_home_import_rejected(trees, monkeypatch, answers):
     _, _, config = trees
     monkeypatch.chdir(Path.home())
@@ -2254,7 +2311,7 @@ def test_home_import_existing(trees, monkeypatch, kind):
         target.symlink_to(local if kind == "symlink" else target.parent / "missing")
     config.unlink()
     monkeypatch.setenv("PATH", str(local.parent / "bin"))
-    result = assisted("pull", answers=f"\n\nalias\n\n{remote.name}\n")
+    result = assisted("pull", answers=f"\nalias\n\n{remote.name}\n")
     assert result.returncode == 1 and "already exists" in result.stderr
     assert not config.exists()
     assert os.path.lexists(target)
@@ -2268,8 +2325,9 @@ def test_home_import_missing_remote(trees, monkeypatch):
     ssh.rename(remote.parent / "ssh")
     monkeypatch.setenv("PATH", f"{remote.parent}:{os.environ['PATH']}")
     config.unlink()
-    result = assisted("pull", answers="\n\nalias\n\nmissing\n")
+    result = assisted("pull", answers="\nalias\n\nmissing\n")
     assert result.returncode == 1 and "does not exist" in result.stderr
+    assert "Initialize project" not in result.stdout
     assert not config.exists() and not (Path.home() / "missing").exists()
 
 
@@ -2282,9 +2340,15 @@ def test_home_import_default_root(trees, monkeypatch):
     monkeypatch.setenv("PATH", f"{remote.parent}:{os.environ['PATH']}")
     config.unlink()
     (remote / "file").touch()
-    result = assisted("pull", answers=f"\nn\nalias\n\n{remote.name}\n")
-    assert result.returncode == 0, result.stderr
+    preferences = f"n\nalias\n\n{remote.name}\n"
     target = Path.home() / remote.name
+    for refusal in ("", "n\n"):
+        result = assisted("pull", answers=preferences + refusal)
+        assert result.returncode == 1 and result.stdout.endswith("Initialize project? [Y/n] ")
+        assert str(target) in result.stdout and str(remote) in result.stdout
+        assert not target.exists() and not config.exists()
+    result = assisted("pull", answers=preferences + "\n")
+    assert result.returncode == 0, result.stderr
     assert result.stdout.count("[Y/n]") == 2 and "[y/N]" not in result.stdout
     assert "Remote project name:" in result.stdout
     assert str(target) in result.stdout and str(remote) in result.stdout
@@ -2309,7 +2373,7 @@ def test_home_import_exclusive_creation(trees, monkeypatch):
 
     monkeypatch.setattr(Path, "mkdir", race)
     monkeypatch.setattr("sys.argv", ["few-sync", "pull"])
-    answers = iter(["", "", remote.name])
+    answers = iter(["", remote.name, "y"])
     monkeypatch.setattr("builtins.input", lambda question: next(answers))
     assert cli.main() == 1
     assert list(target.iterdir()) == []
@@ -2329,7 +2393,7 @@ def test_home_import_inaccessible_target(trees, monkeypatch, capsys):
     monkeypatch.setattr(Path, "lstat", inaccessible)
     monkeypatch.setattr(transfer, "connection", lambda *args: pytest.fail("Unexpected SSH connection"))
     monkeypatch.setattr("sys.argv", ["few-sync", "pull"])
-    answers = iter(["", "", remote.name])
+    answers = iter(["", remote.name, "y"])
     monkeypatch.setattr("builtins.input", lambda question: next(answers))
     assert cli.main() == 1
     assert "Cannot inspect target" in capsys.readouterr().err

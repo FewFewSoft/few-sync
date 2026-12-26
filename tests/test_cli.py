@@ -23,12 +23,56 @@ def test_cli(args: list[str]) -> None:
         assert "--version" in result.stdout
 
 
-def test_exact_exclusion_duplicates(capsys):
+def test_exclusion_redundancy_count(capsys):
     from few_sync.exclusions import convert
 
     rules = "cache/log\n/cache/log\ncache/\ncache\n/cache/\n.git\n.git/\n.few-sync.jsonc\n"
-    assert convert(rules, ("/cache/log",)) == ("cache/", "cache", "/cache/", ".git/")
-    assert "Redundant rules: 4" in capsys.readouterr().out
+    assert convert(rules, ("/cache/log",)) == ("cache",)
+    assert "Redundant rules: 7" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("rules", "retained"),
+    [
+        (["/conf/", "keep", "conf/settings.json", "conf", "other", "conf/"], ["keep", "conf", "other"]),
+        (["conf/", "/conf/", "/conf", "src/conf/file", "config/file"], ["conf/", "/conf", "/config/file"]),
+        (["/conf/", "conf/", "/conf/file"], ["conf/"]),
+        (
+            ["/conf", "conf/", "src/conf", "/config", "/conf.old", "/conf/file"],
+            ["/conf", "conf/", "/src/conf", "/config", "/conf.old"],
+        ),
+        (["a/b/", "/a/b/file", "x/a/b/file", "a/bc"], ["/a/b/", "/x/a/b/file", "/a/bc"]),
+    ],
+)
+def test_literal_exclusion_coverage(rules, retained, reverse, capsys):
+    from few_sync.exclusions import convert
+
+    if reverse:
+        rules.reverse()
+        retained.reverse()
+    assert convert("\n".join(rules)) == tuple(retained)
+    assert f"Redundant rules: {len(rules) - len(retained)}" in capsys.readouterr().out
+
+
+def test_global_rsync_coverage(capsys):
+    from few_sync.exclusions import convert
+
+    existing = ("a/b/", "/root", "logs*", "tmp/**", "x//y")
+    rules = "src/a/b/file\nsrc/a/b\nsrc/a/b/\n/root/file\nroot\nlogs\ntmp/file\nx/y/file\n"
+    assert convert(rules, existing) == ("/src/a/b", "root", "logs", "/tmp/file", "/x/y/file")
+    assert "Redundant rules: 3" in capsys.readouterr().out
+
+
+def test_native_coverage_when_unsafe():
+    from few_sync.config import GlobalConfig
+    from few_sync.exclusions import convert
+
+    rules = "/.git/\nsub/.git/config\n/.few-sync.jsonc\n"
+    assert convert(rules) == ()
+    settings = GlobalConfig(host="alias", unsafe=True)
+    assert convert(rules, native=settings.native_exclusions) == ("/.git/", "/sub/.git/config", "/.few-sync.jsonc")
+    assert convert(rules, (".git",), native=settings.native_exclusions) == ("/.few-sync.jsonc",)
 
 
 def test_conservative_conversion(capsys):

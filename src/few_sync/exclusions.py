@@ -8,8 +8,34 @@ from .config import _exclude
 from .manifest import PROTECTED
 from .presentation import message
 
+_LITERAL = re.compile(r"/?(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+/?")
 
-def convert(contents: str, global_exclude: tuple[str, ...] = (), *, native: tuple[str, ...] = PROTECTED) -> tuple[str, ...]:
+
+def _covers(pattern: str, candidate: str) -> bool:
+    if pattern == candidate:
+        return True
+    if not _LITERAL.fullmatch(pattern) or {".", ".."}.intersection(pattern.split("/")):
+        return False
+
+    # Imported candidates are rooted paths or basenames. An unanchored rsync
+    # pattern can match a sequence of whole components anywhere in that path.
+    path = pattern.removesuffix("/")
+    target = candidate.removesuffix("/")
+    if path.startswith("/"):
+        ancestor = target.startswith(path + "/")
+        matches = target == path
+    else:
+        target = "/" + target.removeprefix("/")
+        ancestor = f"/{path}/" in target
+        matches = target.endswith("/" + path)
+    if ancestor:
+        return True
+    return matches and (not pattern.endswith("/") or candidate.endswith("/"))
+
+
+def convert(
+    contents: str, global_exclude: tuple[str, ...] = (), *, native: tuple[str, ...] = PROTECTED
+) -> tuple[str, ...]:
     lines = [
         (number, line)
         for number, line in enumerate(contents.split("\n"), 1)
@@ -17,16 +43,14 @@ def convert(contents: str, global_exclude: tuple[str, ...] = (), *, native: tupl
     ]
     # A later exception can depend on which parent directories were excluded.
     negated = any(line.startswith("!") for _, line in lines)
-    seen = set(native + global_exclude)
-    redundant = 0
-    accepted = []
+    candidates = []
     rejected = []
     for number, line in lines:
         if line.startswith("!"):
             reason = "unsupported negation"
         elif negated:
             reason = "possible interaction with a negation"
-        elif not re.fullmatch(r"/?(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+/?", line):
+        elif not _LITERAL.fullmatch(line):
             reason = "only simple literal paths are supported"
         elif {".", ".."}.intersection(line.split("/")):
             reason = "invalid path component"
@@ -41,14 +65,19 @@ def convert(contents: str, global_exclude: tuple[str, ...] = (), *, native: tupl
             except ValueError as error:
                 reason = str(error)
             else:
-                if pattern in seen:
-                    redundant += 1
-                else:
-                    seen.add(pattern)
-                    accepted.append(pattern)
+                candidates.append(pattern)
                 continue
         rejected.append(f"  Line {number} {line!r}: {reason}")
 
+    patterns = tuple(dict.fromkeys(candidates))
+    existing = native + global_exclude
+    accepted = tuple(
+        candidate
+        for candidate in patterns
+        if not any(_covers(other, candidate) for other in existing)
+        and not any(other != candidate and _covers(other, candidate) for other in patterns)
+    )
+    redundant = len(candidates) - len(accepted)
     message("preview", "PROPOSED exclusions:", sys.stdout)
     for pattern in accepted:
         print(f"  - {pattern}")
@@ -58,10 +87,12 @@ def convert(contents: str, global_exclude: tuple[str, ...] = (), *, native: tupl
         message("warning", "Rejected rules:", sys.stdout)
         print("\n".join(rejected))
         print("Configure rejected rules manually in .few-sync.jsonc.")
-    return tuple(accepted)
+    return accepted
 
 
-def offer_import(root: Path, global_exclude: tuple[str, ...], *, native: tuple[str, ...] = PROTECTED) -> tuple[str, ...]:
+def offer_import(
+    root: Path, global_exclude: tuple[str, ...], *, native: tuple[str, ...] = PROTECTED
+) -> tuple[str, ...]:
     path = root / ".gitignore"
     try:
         info = path.lstat()
