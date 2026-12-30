@@ -16,7 +16,6 @@ class Paths:
     project: Path | None
     editable: bool
 
-
     @property
     def config(self) -> Path:
         return self.root / "conf/config.jsonc"

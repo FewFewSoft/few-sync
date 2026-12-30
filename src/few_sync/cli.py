@@ -27,9 +27,9 @@ def main() -> int:
     init = commands.add_parser("setup", help="Initialize global configuration")
     init.add_argument("--non-interactive", action="store_true", help="Require existing global configuration")
     commands.add_parser("inspect", help="Show effective configuration")
-    actions = commands.add_parser("backups", help="List backups or clean local backups and remote stages").add_subparsers(
-        dest="action", required=True
-    )
+    actions = commands.add_parser(
+        "backups", help="List backups or clean local backups and remote stages"
+    ).add_subparsers(dest="action", required=True)
     actions.add_parser("list")
     clean = actions.add_parser("clean", allow_abbrev=False)
     clean.add_argument("--dry-run", action="store_true", help="Preview cleanup")
@@ -39,7 +39,9 @@ def main() -> int:
         sync.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
         sync.add_argument("--force", action="store_true", help="Allow overwriting newer destination files")
         if direction == "push":
-            sync.add_argument("--remove", action="store_true", help="Permanently delete the remote project without backup")
+            sync.add_argument(
+                "--remove", action="store_true", help="Permanently delete the remote project without backup"
+            )
     args = parser.parse_args()
     if args.command == "push" and args.remove and args.force:
         parser.error("--remove is incompatible with --force")
@@ -51,9 +53,7 @@ def main() -> int:
                 bootstrap.remove_project(resolve_paths(), dry_run=args.dry_run)
                 return 0
             paths = resolve_paths(candidate=True)
-            status = bootstrap.sync(
-                paths, requested=args.command, dry_run=args.dry_run, force=args.force
-            )
+            status = bootstrap.sync(paths, requested=args.command, dry_run=args.dry_run, force=args.force)
             if status == 0 and not args.dry_run:
                 message("success", "Synchronization completed.", sys.stderr, interactive_only=True)
             return status
@@ -74,7 +74,9 @@ def main() -> int:
                 resolved = bootstrap.resolve_remote(ssh, value)
                 message("dry-run" if args.dry_run else "cleanup", f"Remote host: {host} ({resolved})", sys.stderr)
                 if not args.dry_run:
-                    bootstrap.confirm("Remote stages may contain unretrieved files. Deletion is irreversible. Continue?")
+                    bootstrap.confirm(
+                        "Remote stages may contain unretrieved files. Deletion is irreversible. Continue?"
+                    )
                     if resolve_paths() != paths or load_config(paths) != (settings, project):
                         raise ValueError("Configuration changed during cleanup")
                     if bootstrap.resolve_remote(ssh, value) != resolved:

@@ -19,8 +19,10 @@ def trees(tmp_path, monkeypatch, standard):
     launcher = tmp_path / "bin/few-sync"
     launcher.parent.mkdir(mode=0o700)
     interpreter = (standard[1] / "few-sync").read_text().splitlines()[0]
-    launcher.write_text(f"{interpreter}\nfrom few_sync import manifest, cli\n"
-                        f"manifest.BASE = manifest.Path({str(base)!r})\nraise SystemExit(cli.main())\n")
+    launcher.write_text(
+        f"{interpreter}\nfrom few_sync import manifest, cli\n"
+        f"manifest.BASE = manifest.Path({str(base)!r})\nraise SystemExit(cli.main())\n"
+    )
     launcher.chmod(0o700)
     monkeypatch.setenv("PATH", f"{launcher.parent}:{os.environ['PATH']}")
     local = tmp_path / "local ; $(touch injected)"
@@ -42,7 +44,11 @@ shift
 exec /bin/sh -c "$*"
 """)
     ssh.chmod(0o700)
-    config.write_text(json.dumps({"remote": {"host": "user@alias"}, "ssh": str(ssh), "exclude": ["*.tmp"], "backups": {"enabled": False}}))
+    config.write_text(
+        json.dumps(
+            {"remote": {"host": "user@alias"}, "ssh": str(ssh), "exclude": ["*.tmp"], "backups": {"enabled": False}}
+        )
+    )
     (local / ".few-sync.jsonc").write_text(
         json.dumps({"remote": {"host": "user@alias", "path": str(remote)}, "exclude": ["build/"]})
     )
@@ -181,7 +187,12 @@ def test_rsync_error(trees):
     failed.chmod(0o700)
     config.write_text(
         json.dumps(
-            {"remote": {"host": "alias"}, "backups": {"enabled": False}, "ssh": str(local.parent / 'mock "ssh" ; false'), "rsync": str(failed)}
+            {
+                "remote": {"host": "alias"},
+                "backups": {"enabled": False},
+                "ssh": str(local.parent / 'mock "ssh" ; false'),
+                "rsync": str(failed),
+            }
         )
     )
     assert run("push").returncode == 23
@@ -747,8 +758,7 @@ def test_first_sync_global_and_marker(trees, monkeypatch):
     assert run("push", "--dry-run").returncode == 1
     preferences = f"\nalias\n{remote}\n"
     warning = (
-        "Both projects already exist. Destination-only entries will be deleted, "
-        "except excluded and protected paths."
+        "Both projects already exist. Destination-only entries will be deleted, except excluded and protected paths."
     )
     prompt = "Initialize project and synchronize? [y/N] "
     for refusal in ("", "n\n", "\n"):
@@ -793,8 +803,7 @@ def test_interactive_initialization_warning(trees, monkeypatch, capsys):
     assert cli.main() == 1
     assert prompts[-1] == "Initialize project and synchronize? [y/N] "
     assert capsys.readouterr().out.splitlines()[-1] == (
-        "⚠️ Both projects already exist. Destination-only entries will be deleted, "
-        "except excluded and protected paths."
+        "⚠️ Both projects already exist. Destination-only entries will be deleted, except excluded and protected paths."
     )
     assert not marker.exists() and not list(remote.iterdir())
 
@@ -1089,9 +1098,7 @@ def test_remote_project_resolution(trees, monkeypatch, value):
     assert not (child / "demo").exists()
 
 
-@pytest.mark.parametrize(
-    "value", ["~", "~alice/test", "/", "a//b", "~//b", "a/../b", "./b", "x;id", "$(id)", ".git"]
-)
+@pytest.mark.parametrize("value", ["~", "~alice/test", "/", "a//b", "~//b", "a/../b", "./b", "x;id", "$(id)", ".git"])
 def test_invalid_remote_project(trees, value):
     local, remote, _ = trees
     (local / ".few-sync.jsonc").unlink()
@@ -1417,7 +1424,12 @@ def test_editable_checkout_mirror(trees, monkeypatch, direction, enabled, remote
 
     local, remote, config = trees
     monkeypatch.setattr(paths, "application_root", lambda home: (local, True))
-    settings = {"remote": {"host": "alias"}, "ssh": json.loads(config.read_text())["ssh"], "backups": {"enabled": enabled}, "exclude": ["/conf", "/data"]}
+    settings = {
+        "remote": {"host": "alias"},
+        "ssh": json.loads(config.read_text())["ssh"],
+        "backups": {"enabled": enabled},
+        "exclude": ["/conf", "/data"],
+    }
     config = local / "conf/config.jsonc"
     config.parent.mkdir()
     config.write_text(json.dumps(settings))
@@ -1488,7 +1500,9 @@ def test_checkout_import_and_new_storage(trees, monkeypatch, direction):
     monkeypatch.setattr(paths, "application_root", lambda home: (local, True))
     monkeypatch.setattr("sys.argv", ["few-sync", direction, "--force"])
     (local / "conf").mkdir()
-    (local / "conf/config.jsonc").write_text(json.dumps({"remote": {"host": "alias"}, "ssh": json.loads(config.read_text())["ssh"]}))
+    (local / "conf/config.jsonc").write_text(
+        json.dumps({"remote": {"host": "alias"}, "ssh": json.loads(config.read_text())["ssh"]})
+    )
     marker = local / ".few-sync.jsonc"
     marker.unlink()
     (local / ".gitignore").write_text("skip\n.gitignore\n/conf\n/data\n")
@@ -1713,7 +1727,9 @@ def test_active_backup_collision(trees, monkeypatch, capsys):
     local, remote, config = trees
     monkeypatch.setattr(paths, "application_root", lambda home: (local, True))
     (local / "conf").mkdir()
-    (local / "conf/config.jsonc").write_text(json.dumps({"remote": {"host": "alias"}, "ssh": json.loads(config.read_text())["ssh"]}))
+    (local / "conf/config.jsonc").write_text(
+        json.dumps({"remote": {"host": "alias"}, "ssh": json.loads(config.read_text())["ssh"]})
+    )
     (remote / "new").touch()
     (local / "old").write_text("keep")
     monkeypatch.setattr("sys.argv", ["few-sync", "pull", "--force"])
@@ -1729,7 +1745,9 @@ def test_unexcluded_checkout_push_with_backup(trees, monkeypatch):
     local, remote, config = trees
     monkeypatch.setattr(paths, "application_root", lambda home: (local, True))
     (local / "conf").mkdir()
-    (local / "conf/config.jsonc").write_text(json.dumps({"remote": {"host": "alias"}, "ssh": json.loads(config.read_text())["ssh"]}))
+    (local / "conf/config.jsonc").write_text(
+        json.dumps({"remote": {"host": "alias"}, "ssh": json.loads(config.read_text())["ssh"]})
+    )
     (local / "data").mkdir()
     (local / "data/file").write_text("new")
     (remote / "data").mkdir()
@@ -1862,10 +1880,20 @@ def test_project_filesystem_boundary(trees, direction):
     if not shutil.which("unshare") or not shutil.which("mount"):
         pytest.skip("No isolated mount support")
     result = subprocess.run(
-        ["unshare", "-Ur", "-m", "sh", "-c",
-         'mount -t tmpfs tmpfs "$1" || exit 77; touch "$1/hidden" && few-sync "$2"',
-         "sh", str(mount), direction],
-        capture_output=True, text=True, check=False,
+        [
+            "unshare",
+            "-Ur",
+            "-m",
+            "sh",
+            "-c",
+            'mount -t tmpfs tmpfs "$1" || exit 77; touch "$1/hidden" && few-sync "$2"',
+            "sh",
+            str(mount),
+            direction,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if result.returncode == 77 or result.stderr.startswith("unshare:"):
         pytest.skip("Cannot mount tmpfs in a private namespace")
@@ -2114,9 +2142,14 @@ def test_unsafe_import_before_push(trees, monkeypatch):
     assert not (remote / marker.name).exists()
 
 
-@pytest.mark.parametrize("args", [
-    ["pull", "--remove"], ["push", "--remove", "--force"], ["push", "--project", "other", "--remove"],
-])
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["pull", "--remove"],
+        ["push", "--remove", "--force"],
+        ["push", "--project", "other", "--remove"],
+    ],
+)
 def test_remove_incompatible(trees, args):
     assert run(*args).returncode == 2
     assert trees[1].is_dir()

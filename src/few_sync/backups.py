@@ -39,7 +39,9 @@ def lock(store: Path, destination: dict[str, str] | None = None):
                     raise ValueError("Unsafe destination lock")
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise RuntimeError("Backup storage or destination is busy. Wait for the other operation to finish and retry.") from error
+            raise RuntimeError(
+                "Backup storage or destination is busy. Wait for the other operation to finish and retry."
+            ) from error
         yield
     finally:
         if handle is not None:

@@ -85,7 +85,7 @@ def root_state(root: Path, *, remote=False, removal=False) -> RootState:
                 except FileNotFoundError:
                     return RootState([info.st_dev, info.st_ino], None, False, True, True)
                 if not stat.S_ISDIR(info.st_mode):
-                    raise ValueError(f"Unsafe project parent: {ancestor}")
+                    raise ValueError(f"Unsafe project parent: {ancestor}") from error
         raise MissingParent(f"Prepare the parent directory first: {root.parent}") from error
     if not stat.S_ISDIR(parent.st_mode) or root.parent.resolve(strict=True) != root.parent:
         raise ValueError(f"Unsafe project parent: {root.parent}")
@@ -310,7 +310,12 @@ def user_space(create=False) -> Path:
         if create:
             directory.mkdir(mode=0o700, exist_ok=True)
         info = directory.lstat()
-        if directory == BASE and info.st_uid == 0 and stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o1777:
+        if (
+            directory == BASE
+            and info.st_uid == 0
+            and stat.S_ISDIR(info.st_mode)
+            and stat.S_IMODE(info.st_mode) == 0o1777
+        ):
             continue
         private(directory)
     return user
@@ -365,7 +370,8 @@ def marker(stage: Path) -> dict:
         or record["uid"] != os.getuid()
         or record["identity"] != [identity.st_dev, identity.st_ino]
         or not re.fullmatch("[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}", record["id"])
-        or date.tzinfo != UTC or date.isoformat() != record["date"]
+        or date.tzinfo != UTC
+        or date.isoformat() != record["date"]
         or set(record["source"]) != {"host", "path"}
         or set(record["destination"]) != {"host", "path"}
         or record["source"]["host"] != "local"

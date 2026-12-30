@@ -2,8 +2,8 @@ import os
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 from importlib.metadata import PathDistribution
+from pathlib import Path
 
 import pytest
 

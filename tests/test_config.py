@@ -96,7 +96,6 @@ def test_invalid_global(workspace, source):
         '{"remote":{"host":null}}',
         '{"remote":{"host":"-x","path":"/srv"}}',
         '{"remote":{"host":"a;cmd","path":"/srv"}}',
-
         '{"remote":{"host":"a","path":"/srv/../x"}}',
         '{"remote":{"host":"a","path":"/"}}',
         '{"remote":{"host":"a","path":"/srv","extra":1}}',
@@ -202,7 +201,9 @@ def test_local_read_only(workspace, monkeypatch, capsys, args, configured):
     (workspace / MARKER).write_text('{"remote":{"host":"alias","path":"/srv/project"},"exclude":["tmp/"]}')
     if configured:
         paths.config.parent.mkdir(parents=True)
-        paths.config.write_text('{"remote":{"host":"alias"},"exclude":["*.log"],"backups":{"enabled":false,"retention":3}}')
+        paths.config.write_text(
+            '{"remote":{"host":"alias"},"exclude":["*.log"],"backups":{"enabled":false,"retention":3}}'
+        )
 
     def forbidden(*args, **kwargs):
         pytest.fail("Unexpected network or process invocation")

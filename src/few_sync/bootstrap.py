@@ -217,9 +217,7 @@ def import_target() -> Paths:
         target.lstat()
     except FileNotFoundError:
         return resolve_paths(project=target)
-    raise ValueError(
-        f"Local entry already exists: {target}. Change to the existing project directory if applicable."
-    )
+    raise ValueError(f"Local entry already exists: {target}. Change to the existing project directory if applicable.")
 
 
 def sync(paths: Paths, *, requested: str, dry_run: bool, force: bool) -> int:
@@ -341,10 +339,7 @@ def sync(paths: Paths, *, requested: str, dry_run: bool, force: bool) -> int:
             raise ValueError("Configuration changed during synchronization")
         if resolve_remote(ssh, value) != project.path:
             raise ValueError("Remote project changed during synchronization")
-        if (
-            remote_state(ssh, project.path) != right
-            or manifest.root_state(root) != left
-        ):
+        if remote_state(ssh, project.path) != right or manifest.root_state(root) != left:
             raise ValueError("Project changed during synchronization")
         if local_missing and not marker_missing and {entry.name for entry in root.iterdir()} != {MARKER}:
             raise ValueError("New local directory contains unexpected entries")
@@ -382,8 +377,16 @@ def sync(paths: Paths, *, requested: str, dry_run: bool, force: bool) -> int:
             return 0
 
     command = transfer.plan(
-        root, settings, project, ssh, rsync, right,
-        push=push, dry_run=dry_run, bootstrap=bootstrap, force=force,
+        root,
+        settings,
+        project,
+        ssh,
+        rsync,
+        right,
+        push=push,
+        dry_run=dry_run,
+        bootstrap=bootstrap,
+        force=force,
     )
 
     def has_content(state: manifest.RootState, endpoint: str) -> bool:
