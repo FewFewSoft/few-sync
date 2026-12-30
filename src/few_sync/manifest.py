@@ -61,6 +61,10 @@ class RootState(NamedTuple):
     writable: bool
 
 
+class MissingParent(ValueError):
+    pass
+
+
 def root_state(root: Path, *, remote=False, removal=False) -> RootState:
     if remote and not Path(os.getenv("HOME", "")).is_absolute():
         raise ValueError("Invalid remote HOME")
@@ -82,7 +86,7 @@ def root_state(root: Path, *, remote=False, removal=False) -> RootState:
                     return RootState([info.st_dev, info.st_ino], None, False, True, True)
                 if not stat.S_ISDIR(info.st_mode):
                     raise ValueError(f"Unsafe project parent: {ancestor}")
-        raise ValueError(f"Prepare the parent directory first: {root.parent}") from error
+        raise MissingParent(f"Prepare the parent directory first: {root.parent}") from error
     if not stat.S_ISDIR(parent.st_mode) or root.parent.resolve(strict=True) != root.parent:
         raise ValueError(f"Unsafe project parent: {root.parent}")
     identity = [parent.st_dev, parent.st_ino]
@@ -240,7 +244,11 @@ def remote() -> None:
         return
     if action == "resolve":
         root = resolve_project(json.load(sys.stdin))
-        root_state(root, remote=True)
+        try:
+            root_state(root, remote=True)
+        except MissingParent:
+            print(json.dumps({"missing_parent": str(root.parent)}))
+            sys.exit(1)
         print(json.dumps(str(root)))
         return
     if action in ("resolve-removal", "remove-project"):

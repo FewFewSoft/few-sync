@@ -39,3 +39,22 @@
 ## Validation
 
 Tests isolés : chemins absolus, relatifs, tilde SSH distinct, marqueurs et mapping local, héritage dynamique, host/path surchargés indépendamment, changement de root/host global, chemins relatifs/tilde, suppression de --project et import interactif depuis le home, parents/projets partagés accessibles (dont group-writable et setgid) et refus des accès réellement insuffisants, acceptation des marqueurs imbriqués et chevauchements, erreurs d'accès/SSH, liens et présence de sockets/FIFO/montages non bloquants selon la sémantique native rsync, exclusions y compris chemins inaccessibles exclus, modifications concurrentes, exclusions et protections normales (.git et marqueur fichier/répertoire), mode unsafe opt-in (transfert/suppression/remplacement de ces entrées, exclusions utilisateur toujours respectées et source vide correctement évaluée, destination effective stable pendant l’opération), bootstrap deux sens et deux absences, ordre et nombre de prompts, Entrée accepte l’amorçage sans suppression mais refuse le rattachement de deux projets existants, avertissement conditionnel sur une seule ligne, refus/EOF avant mutation, confirmation exceptionnelle d’inversion, source vide, reprise après échec, dry-run, timestamps, changements de type, suppressions et sauvegardes des deux sens. Aucun transfert utilisateur réel.
+
+
+## Diagnostic de résolution SSH
+
+- En cas d'échec de résolution distante, conserver le résumé technique `Error: Remote resolve failed (SSH exit N)` avec le code de sortie réel, ainsi que les véritables diagnostics SSH bruts (stderr, y compris multilignes, sans reformulation ni troncature). Ne pas afficher le message interne redondant `Prepare the parent directory first: ...` pour un parent distant absent ; conserver le refus, le code non nul et toutes les protections existantes. Ne pas supprimer un diagnostic SSH natif sur la base de son texte. Les autres erreurs (permissions, liens, etc.) restent distinguables.
+- Ajouter une ligne vide avant le contexte, puis les deux champs consécutifs `Remote target: <nom cible SSH>` et `Remote directory: <chemin>`. Pour un parent manquant identifié, afficher son chemin distant exact ; pour un autre échec, afficher le chemin demandé ou effectivement connu, sans inventer de chemin canonique. Ne jamais montrer un nom de compte ou un HOME déduit localement à la place du chemin distant.
+- Après une ligne vide, afficher exactement `Hint: Check SSH access to the remote target and verify that the remote parent directory exists.`. Aucun autre conseil redondant. Exemple textuel (hors emoji/couleur déterminés par le terminal et hors stderr SSH natif éventuel) :
+
+```text
+Error: Remote resolve failed (SSH exit 1)
+
+Remote target: ai-worker
+Remote directory: /home/codex
+
+Hint: Check SSH access to the remote target and verify that the remote parent directory exists.
+```
+
+- Utiliser la présentation existante : erreur rouge, libellés contextuels gris, valeurs et stderr SSH normaux, aide jaune ; respecter TTY, `NO_COLOR` et `TERM=dumb`. Pas de dépendance supplémentaire, pas de modification des règles de résolution, du transfert ou des configurations utilisateur.
+- Tests unitaires de régression obligatoires : égalité exacte du bloc texte (y compris les deux lignes vides, libellés, valeurs dynamiques, code et Hint), stderr SSH brut multiligne préservé, absence du message interne distant redondant, couleurs et modes sans ANSI, résolution du tilde/chemin relatif côté SSH inchangée. Tests isolés, sans transfert utilisateur ni SSH réel.

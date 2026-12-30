@@ -6,7 +6,7 @@ from pathlib import Path
 from few_sync import __version__, backups, bootstrap, transfer
 from few_sync.config import load_config
 from few_sync.paths import exists, resolve_paths
-from few_sync.presentation import message
+from few_sync.presentation import message, resolve_context, write_stderr
 
 
 def print_cleanup(report: str, *, dry_run: bool) -> None:
@@ -117,6 +117,14 @@ def main() -> int:
     except KeyboardInterrupt:
         message("warning", "Interrupted", sys.stderr)
         return 130
+    except transfer.ResolveError as error:
+        message("error", f"Error: {error}", sys.stderr)
+        if error.stderr:
+            write_stderr(error.stderr)
+            if not error.stderr.endswith(b"\n"):
+                print(file=sys.stderr)
+        resolve_context(error.target, error.directory, sys.stderr)
+        return 1
     except (ValueError, OSError, RuntimeError) as error:
         message("error", f"Error: {error}", sys.stderr)
         return 1

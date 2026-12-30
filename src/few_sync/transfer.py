@@ -9,8 +9,8 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from . import backups, manifest
-from .config import GlobalConfig, Endpoint
-from .presentation import message
+from .config import Endpoint, GlobalConfig
+from .presentation import message, write_stderr
 
 
 def executable(name: str) -> str:
@@ -157,9 +157,42 @@ def remote_script(action: str, stage: str, *args: str) -> str:
     return shlex.join(["python3", "-I", "-c", script, action, stage, *args])
 
 
+class ResolveError(RuntimeError):
+    def __init__(self, status: int, target: str, directory: str, stderr: bytes):
+        super().__init__(f"Remote resolve failed (SSH exit {status})")
+        self.target = target
+        self.directory = directory
+        self.stderr = stderr
+
+
+def resolve_directory(requested: str, output: bytes) -> str:
+    try:
+        data = json.loads(output)
+        if isinstance(data, dict) and isinstance(parent := data.get("missing_parent"), str):
+            if manifest.project_path(parent, absolute=True) == parent:
+                return parent
+    except (ValueError, RecursionError):
+        pass
+    return requested
+
+
 def stage_command(ssh: list[str], stage: str, action: str, entries=None, *, identifier=None) -> bytes:
     remote = remote_script(action, stage, *([identifier] if identifier else []))
-    result = subprocess.run([*ssh, remote], input=json.dumps(entries).encode(), stdout=subprocess.PIPE, check=False)
+    result = subprocess.run(
+        [*ssh, remote],
+        input=json.dumps(entries).encode(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE if action == "resolve" else None,
+        check=False,
+    )
+    if action == "resolve":
+        if not isinstance(entries, str):
+            raise ValueError("Expected remote project path")
+        if result.returncode:
+            directory = resolve_directory(entries, result.stdout)
+            raise ResolveError(result.returncode, ssh[-1], directory, result.stderr or b"")
+        if result.stderr:
+            write_stderr(result.stderr)
     if result.returncode:
         raise RuntimeError(f"Remote {action} failed (SSH exit {result.returncode}): {stage}")
     return result.stdout
