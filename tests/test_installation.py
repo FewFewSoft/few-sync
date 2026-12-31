@@ -37,12 +37,12 @@ def test_installation_roots(install, editable):
         result = run("push", "--dry-run", directory=root)
         assert result.returncode == 1 and "Dry-run requires configuration" in result.stderr
         (root / ".few-sync.jsonc").write_text(json.dumps({"remote": {"host": "alias", "path": "/tmp/project"}}))
-        assert f"Project root: {root}" in run("inspect", directory=root / "src").stdout
+        assert f"{'Project root':21}  {root}" in run("inspect", directory=root / "src").stdout
     for directory in (root.parent, config.parent, backups, root / "data"):
         result = run("inspect", directory=directory)
         assert result.returncode == 0
         if editable and directory.is_relative_to(root):
-            assert f"Project root: {root}" in result.stdout
+            assert f"{'Project root':21}  {root}" in result.stdout
     if not editable:
         assert "Dry-run requires configuration" in run("push", "--dry-run", directory=root).stderr
     subprocess.run(["uv", "tool", "uninstall", "few-sync"], cwd=cwd, env=env, check=True)

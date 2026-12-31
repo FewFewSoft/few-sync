@@ -1,0 +1,28 @@
+Paths
+  Global configuration   <HOME>/.config/few-sync/conf/config.jsonc
+  Backup directory       <HOME>/.config/few-sync/data/backups
+  Project configuration  <HOME>/user-profile/.few-sync.jsonc
+  Project root           <HOME>/user-profile
+  Remote destination     fixture-worker:~/user-profile
+
+Global configuration
+  JSON key               Value            Source
+  rsync                  rsync ✅         Default
+  ssh                    ssh ✅           Default
+  backups.enabled        true             Default
+  backups.retention      10               Default
+  remote.host            fixture-worker   Global
+  remote.root            ~/               Default
+  unsafe                 false            Default
+  exclude                Custom (9)       Global
+
+Project configuration
+  JSON key               Value            Source
+  remote.host            fixture-worker   Global
+  remote.path            user-profile     Default
+  exclude                []               Default
+
+Exclusions
+  Default  .git, .few-sync.jsonc
+  Global   conf/, data/, .venv/, .pytest_cache/, .ruff_cache, .ty_cache/, dist/, __pycache__/, *.egg-info/
+  Project  None

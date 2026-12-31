@@ -1711,7 +1711,7 @@ def test_unexcluded_storage(trees, monkeypatch, capsys, direction, editable):
         (dest / name / "old").touch()
     monkeypatch.setattr("sys.argv", ["few-sync", "inspect"])
     assert cli.main() == 0
-    assert "Protected: .git, .few-sync.jsonc\n" in capsys.readouterr().out
+    assert "Default  .git, .few-sync.jsonc\n" in capsys.readouterr().out
     monkeypatch.setattr("sys.argv", ["few-sync", direction, "--force"])
     assert cli.main() == 0
     for name in (".ssh", "conf", "data"):
@@ -2079,7 +2079,7 @@ def test_unsafe_user_exclusions(trees):
     assert (local / ".git").read_text() == "keep"
     assert json.loads(marker.read_text())["exclude"] == [marker.name]
     assert not (local / "extra").exists()
-    assert "Protected: none" in run("inspect").stdout
+    assert "Default  .git, .few-sync.jsonc (disabled)" in run("inspect").stdout
 
 
 @pytest.mark.parametrize("change", ["none", "replace", "delete"])

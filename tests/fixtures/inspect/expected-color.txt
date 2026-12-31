@@ -1,0 +1,26 @@
+<bold>Paths</bold>
+  Global configuration   <cyan><HOME>/.config/few-sync/conf/config.jsonc</cyan>
+  Backup directory       <cyan><HOME>/.config/few-sync/data/backups</cyan>
+  Project configuration  <magenta><HOME>/user-profile/.few-sync.jsonc</magenta>
+  Project root           <magenta><HOME>/user-profile</magenta>
+  Remote destination     <cyan>fixture-worker</cyan>:<gray>~/user-profile</gray>
+
+<bold>Global configuration</bold>
+  rsync                  <gray>rsync</gray> <green>✅</green>
+  ssh                    <gray>ssh</gray> <green>✅</green>
+  backups.enabled        <gray>true</gray>
+  backups.retention      <gray>10</gray>
+  remote.host            <cyan>fixture-worker</cyan>
+  remote.root            <gray>~/</gray>
+  unsafe                 <gray>false</gray>
+  exclude                <cyan>Custom (9)</cyan>
+
+<bold>Project configuration</bold>
+  remote.host            <cyan>fixture-worker</cyan>
+  remote.path            <gray>user-profile</gray>
+  exclude                <gray>[]</gray>
+
+<bold>Exclusions</bold>
+  <gray>Default</gray>  <gray>.git, .few-sync.jsonc</gray>
+  <cyan>Global </cyan>  <cyan>conf/, data/, .venv/, .pytest_cache/, .ruff_cache, .ty_cache/, dist/, __pycache__/, *.egg-info/</cyan>
+  <magenta>Project</magenta>  <gray>None</gray>

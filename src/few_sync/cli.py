@@ -3,7 +3,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from few_sync import __version__, backups, bootstrap, transfer
+from few_sync import __version__, backups, bootstrap, inspection, transfer
 from few_sync.config import load_config
 from few_sync.paths import exists, resolve_paths
 from few_sync.presentation import message, resolve_context, write_stderr
@@ -20,22 +20,44 @@ def print_cleanup(report: str, *, dry_run: bool) -> None:
             print(line, end="")
 
 
+_DESCRIPTION = "Synchronize projects over SSH with rsync and optional local recovery backups."
+_TAGLINE = "rsync for sandboxed development, with a seat belt included."
+_COMMANDS = {
+    "setup": "Initialize global configuration",
+    "inspect": "Show effective project configuration",
+    "backups": "Manage recovery backups and remote stages",
+    "push": "Synchronize a local project to a remote host",
+    "pull": "Synchronize a remote project to the local host",
+}
+
+
+class MainParser(argparse.ArgumentParser):
+    def format_help(self) -> str:
+        commands = "\n".join(f"  {name:<11}{description}" for name, description in _COMMANDS.items())
+        return (
+            f"usage: {self.prog} [-h] [--version] COMMAND ...\n\n"
+            f"{_DESCRIPTION}\n\nCommands:\n{commands}\n\n"
+            "Options:\n"
+            "  -h, --help     Show this help message and exit\n"
+            "  --version      Show program version and exit\n\n"
+            f"{_TAGLINE}\n"
+        )
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="few-sync", description="Orchestrate rsync over SSH.")
+    parser = MainParser(prog="few-sync", description=_DESCRIPTION, epilog=_TAGLINE)
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    commands = parser.add_subparsers(dest="command")
-    init = commands.add_parser("setup", help="Initialize global configuration")
+    commands = parser.add_subparsers(dest="command", parser_class=argparse.ArgumentParser)
+    init = commands.add_parser("setup", help=_COMMANDS["setup"])
     init.add_argument("--non-interactive", action="store_true", help="Require existing global configuration")
-    commands.add_parser("inspect", help="Show effective configuration")
-    actions = commands.add_parser(
-        "backups", help="List backups or clean local backups and remote stages"
-    ).add_subparsers(dest="action", required=True)
+    commands.add_parser("inspect", help=_COMMANDS["inspect"])
+    actions = commands.add_parser("backups", help=_COMMANDS["backups"]).add_subparsers(dest="action", required=True)
     actions.add_parser("list")
     clean = actions.add_parser("clean", allow_abbrev=False)
     clean.add_argument("--dry-run", action="store_true", help="Preview cleanup")
     clean.add_argument("--transient", action="store_true", help="Clean only inactive remote stages for the SSH user")
     for direction in ("push", "pull"):
-        sync = commands.add_parser(direction, help=f"{direction.capitalize()} project over SSH", allow_abbrev=False)
+        sync = commands.add_parser(direction, help=_COMMANDS[direction], allow_abbrev=False)
         sync.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
         sync.add_argument("--force", action="store_true", help="Allow overwriting newer destination files")
         if direction == "push":
@@ -60,6 +82,9 @@ def main() -> int:
         paths = resolve_paths()
         if args.command == "setup":
             bootstrap.setup(paths, args.non_interactive)
+            return 0
+        if args.command == "inspect":
+            inspection.show(paths)
             return 0
         settings, project = load_config(paths)
         if args.command == "backups":
@@ -97,17 +122,6 @@ def main() -> int:
             return 0
         print(f"Global configuration: {paths.config} ({'present' if exists(paths.config) else 'missing'})")
         print(f"Project root: {paths.project or 'none'}")
-        if args.command == "inspect":
-            print(f"Backups: {settings.enabled}, retention: {settings.retention}, location: {paths.backups}")
-            print(f"Default SSH host: {settings.host or 'none'}")
-            print(f"Global exclusions: {list(settings.exclude)}")
-            print(f"Remote root: {settings.root}")
-            if project and paths.project:
-                host, path = project.effective(settings, paths.project.name)
-                print(f"Remote: {host}:{path}")
-            print(f"Project exclusions: {list(project.exclude) if project else []}")
-            print(f"Unsafe: {settings.unsafe}")
-            print(f"Protected: {', '.join(settings.native_exclusions) or 'none'}")
         for name, executable in (("rsync", settings.rsync), ("ssh", settings.ssh)):
             if shutil.which(executable):
                 print(f"{name}: {executable} (available)")

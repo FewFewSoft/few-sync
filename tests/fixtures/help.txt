@@ -1,0 +1,16 @@
+usage: few-sync [-h] [--version] COMMAND ...
+
+Synchronize projects over SSH with rsync and optional local recovery backups.
+
+Commands:
+  setup      Initialize global configuration
+  inspect    Show effective project configuration
+  backups    Manage recovery backups and remote stages
+  push       Synchronize a local project to a remote host
+  pull       Synchronize a remote project to the local host
+
+Options:
+  -h, --help     Show this help message and exit
+  --version      Show program version and exit
+
+rsync for sandboxed development, with a seat belt included.

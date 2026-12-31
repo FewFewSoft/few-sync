@@ -171,12 +171,31 @@ def _project(value: Any) -> ProjectConfig:
     return ProjectConfig(host, path, _exclude(config.get("exclude", [])))
 
 
-def load_config(paths: Paths) -> tuple[GlobalConfig, ProjectConfig | None]:
+def _declared_keys(value: dict[str, Any]) -> frozenset[str]:
+    return frozenset(
+        f"{key}.{child}" if isinstance(item, dict) else key
+        for key, item in value.items()
+        for child in (item if isinstance(item, dict) else ("",))
+    )
+
+
+def load_config_with_sources(
+    paths: Paths,
+) -> tuple[GlobalConfig, ProjectConfig | None, frozenset[str], frozenset[str]]:
     file = paths.config
     try:
-        global_config = _global(parse_jsonc(file.read_text(encoding="utf-8"))) if exists(file) else GlobalConfig()
+        global_present = exists(file)
+        global_data = parse_jsonc(file.read_text(encoding="utf-8")) if global_present else {}
+        global_config = _global(global_data) if global_present else GlobalConfig()
         file = paths.marker
-        project = _project(parse_jsonc(file.read_text(encoding="utf-8"))) if file and exists(file) else None
-        return global_config, project
+        project_present = file is not None and exists(file)
+        project_data = parse_jsonc(file.read_text(encoding="utf-8")) if file and project_present else {}
+        project = _project(project_data) if project_present else None
+        return global_config, project, _declared_keys(global_data or {}), _declared_keys(project_data or {})
     except (ValueError, OSError, RecursionError) as error:
         raise ValueError(f"{file}: {error}") from error
+
+
+def load_config(paths: Paths) -> tuple[GlobalConfig, ProjectConfig | None]:
+    settings, project, _, _ = load_config_with_sources(paths)
+    return settings, project

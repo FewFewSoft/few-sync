@@ -1,0 +1,1 @@
+Synthetic project for inspection tests only.

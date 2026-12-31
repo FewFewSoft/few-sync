@@ -140,7 +140,10 @@ def test_setup(workspace, monkeypatch):
     for args in ([], ["inspect"]):
         result = subprocess.run(["few-sync", *args], capture_output=True, text=True, check=True)
         assert not paths.root.exists()
-        assert str(paths.config) in result.stdout
+        if args:
+            assert f"{'Global configuration':21}  Not found" in result.stdout
+        else:
+            assert str(paths.config) in result.stdout
     command = ["few-sync", "setup", "--non-interactive"]
     missing = subprocess.run(command, capture_output=True, text=True)
     assert missing.returncode == 1 and "remote.host" in missing.stderr
@@ -221,10 +224,12 @@ def test_local_read_only(workspace, monkeypatch, capsys, args, configured):
     assert snapshot() == before
     output = capsys.readouterr().out
     assert str(workspace) in output
-    assert "rsync:" in output and "ssh:" in output
+    assert "rsync" in output and "ssh" in output
     if args:
         assert "alias:/srv/project" in output and "tmp/" in output
-        assert f"retention: {3 if configured else 10}" in output
+        assert any(
+            line.split()[:2] == ["backups.retention", str(3 if configured else 10)] for line in output.splitlines()
+        )
         assert ("*.log" in output) == configured
 
 
@@ -266,11 +271,11 @@ def test_dynamic_inspect(workspace, monkeypatch, marker, first, second):
     def inspect():
         return subprocess.check_output(["few-sync", "inspect"], text=True)
 
-    assert f"Remote: {first}\n" in inspect()
+    assert f"{'Remote destination':21}  {first}\n" in inspect()
     paths.config.write_text('{"remote":{"host":"beta","root":"work/"}}')
     renamed = workspace.rename(workspace.parent / "renamed")
     monkeypatch.chdir(renamed)
-    assert f"Remote: {second}\n" in inspect()
+    assert f"{'Remote destination':21}  {second}\n" in inspect()
     assert (renamed / MARKER).read_text() == marker
 
 

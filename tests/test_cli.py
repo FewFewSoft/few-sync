@@ -156,7 +156,7 @@ def test_presentation(monkeypatch, tty, term, no_color, encoding, expected):
         assert stream.read() == expected + "\n"
 
 
-def test_interactive_error_and_plain_protocol(monkeypatch, capsys):
+def test_interactive_error_and_plain_protocol(monkeypatch, capsys, tmp_path):
     import sys
 
     from few_sync import cli
@@ -164,6 +164,7 @@ def test_interactive_error_and_plain_protocol(monkeypatch, capsys):
     monkeypatch.setenv("TERM", "xterm")
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["few-sync", "backups", "clean", "--transient", "--dry-run"])
     assert cli.main() == 1
     assert capsys.readouterr() == ("", "\033[31m❌ Error: A configured project is required\033[0m\n")
@@ -176,7 +177,7 @@ def test_interactive_error_and_plain_protocol(monkeypatch, capsys):
     assert capsys.readouterr() == (f"few-sync {version('few-sync')}\n", "")
 
 
-def test_interactive_output(monkeypatch, capsys):
+def test_interactive_output(monkeypatch, capsys, tmp_path):
     import sys
 
     from few_sync import cli, exclusions
@@ -184,13 +185,14 @@ def test_interactive_output(monkeypatch, capsys):
     monkeypatch.setenv("TERM", "xterm")
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["few-sync", "inspect"])
     monkeypatch.setattr(cli.shutil, "which", lambda name: None if name == "rsync" else name)
     assert cli.main() == 0
     report = capsys.readouterr().out
-    assert "\033[31m❌ rsync: rsync (not found)\033[0m" in report
-    assert "ssh: ssh (available)\n" in report
-    assert "Project root: none\n" in report
+    assert "\033[90mrsync\033[0m \033[31m❌\033[0m" in report
+    assert "\033[90mssh\033[0m \033[32m✅\033[0m\n" in report
+    assert f"{'Project root':21}  \033[31mNot resolved\033[0m" in report
 
     assert exclusions.convert("cache/") == ("cache/",)
     assert capsys.readouterr().out == "\033[36m📋 PROPOSED exclusions:\033[0m\n  - cache/\n"
