@@ -7,7 +7,7 @@ import re
 import shutil
 import stat
 import sys
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -419,28 +419,134 @@ def discard(stage: Path, expected: dict) -> None:
     stage.rmdir()
 
 
-def clean(project: Path, dry_run: bool) -> None:
+def cleanup_tree(folder: Path, *, allow_links: bool, delete=False, expected: str | None = None) -> str:
+    """Check mount IDs and pin each directory while visiting its children."""
+    if sys.platform != "linux" or not hasattr(os, "O_PATH"):
+        raise ValueError("Cleanup requires Linux mount IDs and O_PATH")
+    parent = os.open(folder.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+    digest = hashlib.sha256()
+    try:
+        mount = mount_id(parent)
+        parent_info = os.fstat(parent)
+        # Reject a bind mount of the entire store or private stage directory too.
+        ancestor = os.open(folder.parent.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if mount_id(ancestor) != mount:
+                raise ValueError(f"Filesystem boundary: {folder.parent}")
+        finally:
+            os.close(ancestor)
+        digest.update(str((parent_info.st_dev, parent_info.st_ino, mount)).encode())
+
+        identities = {}
+
+        def visit(base: int, name: str, parts: tuple[str, ...], removing: bool) -> None:
+            fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=base)
+            try:
+                info = os.fstat(fd)
+                if mount_id(fd) != mount or info.st_dev != parent_info.st_dev:
+                    raise ValueError(f"Filesystem boundary: {name}")
+                if info.st_uid != os.getuid():
+                    raise ValueError(f"Wrong owner: {name}")
+                directory = stat.S_ISDIR(info.st_mode)
+                if not directory and (
+                    info.st_nlink != 1
+                    or not (stat.S_ISREG(info.st_mode) or (allow_links and stat.S_ISLNK(info.st_mode)))
+                ):
+                    raise ValueError(f"Unsafe entry: {name}")
+                identity = (info.st_ino, info.st_mode, info.st_size, info.st_ctime_ns)
+                if removing:
+                    if identities.get(parts) != identity:
+                        raise ValueError(f"Entry changed: {name}")
+                else:
+                    identities[parts] = identity
+                    digest.update(repr((parts, identity)).encode())
+                if directory:
+                    child = os.open(".", os.O_DIRECTORY, dir_fd=fd)
+                    try:
+                        # Keep the marker until all payload entries have been removed.
+                        for item in sorted(os.listdir(child), key=lambda item: (item == "metadata.json", item)):
+                            visit(child, item, (*parts, item), removing)
+                    finally:
+                        os.close(child)
+                if removing:
+                    if not os.path.samestat(info, os.stat(name, dir_fd=base, follow_symlinks=False)):
+                        raise ValueError(f"Entry changed: {name}")
+                    if directory:
+                        os.rmdir(name, dir_fd=base)
+                    else:
+                        os.unlink(name, dir_fd=base)
+            finally:
+                os.close(fd)
+
+        visit(parent, folder.name, (folder.name,), False)
+        if expected is not None and digest.hexdigest() != expected:
+            raise ValueError(f"Tree changed: {folder}")
+        if delete:
+            visit(parent, folder.name, (folder.name,), True)
+        return digest.hexdigest()
+    finally:
+        os.close(parent)
+
+
+def stage_token(stage: Path, record: dict) -> tuple[str, str]:
+    if record["state"] != "idle":
+        raise ValueError("Active or uncertain stage")
+    tree = cleanup_tree(stage, allow_links=True)
+    if inventory(stage / "files") != record["manifest"]:
+        raise ValueError("Changed stage")
+    return hashlib.sha256(seal(record) + tree.encode()).hexdigest(), tree
+
+
+def clean(project: Path, approved: dict | None) -> None:
+    result: dict = {"candidates": {}, "preserved": {}, "removed": []}
     try:
         user = space(project)
     except FileNotFoundError:
-        print("No remote stages")
+        if approved:
+            raise ValueError("Remote staging disappeared") from None
+        print(json.dumps(result))
         return
-    print(f"Remote staging: {user}")
-    for stage in sorted(user.iterdir()):
-        try:
-            with stage_lock(stage) as record:
-                if record["state"] != "idle" or inventory(stage / "files") != record["manifest"]:
-                    raise ValueError("Active, uncertain or changed stage")
-                print(f"{'Would remove' if dry_run else 'Removing'}: {stage}")
-                if not dry_run:
-                    discard(stage, record["manifest"])
-        except (OSError, ValueError, KeyError, TypeError, IndexError, RecursionError) as error:
-            print(f"Preserved: {stage} ({error})")
+    if approved is not None and (not isinstance(approved, dict) or not approved):
+        raise ValueError("Missing approved stages")
+    if approved is not None and any(
+        not isinstance(token, str)
+        or not re.fullmatch("[0-9a-f]{64}", token)
+        or str(Path(name)) != name
+        or Path(name).parent != user
+        for name, token in approved.items()
+    ):
+        raise ValueError("Invalid approved stages")
+    stages = sorted(user.iterdir()) if approved is None else [Path(name) for name in approved]
+    with ExitStack() as locks:
+        for stage in stages:
+            try:
+                with ExitStack() as pending:
+                    record = pending.enter_context(stage_lock(stage))
+                    token, _ = stage_token(stage, record)
+                    if approved is not None:
+                        if token != approved[str(stage)]:
+                            raise ValueError("Stage changed after preview")
+                        locks.enter_context(pending.pop_all())
+                    result["candidates"][str(stage)] = token
+            except (OSError, ValueError, KeyError, TypeError, IndexError, RecursionError) as error:
+                result["preserved"][str(stage)] = str(error)
+        if approved is not None and not result["preserved"]:
+            for stage in stages:
+                try:
+                    token, tree = stage_token(stage, marker(stage))
+                    if token != approved[str(stage)]:
+                        raise ValueError("Stage changed before removal")
+                    cleanup_tree(stage, allow_links=True, delete=True, expected=tree)
+                    result["removed"].append(str(stage))
+                except (OSError, ValueError, KeyError, TypeError, IndexError, RecursionError) as error:
+                    result["preserved"][str(stage)] = str(error)
+                    break
+    print(json.dumps(result))
 
 
 def staging(action: str, stage: Path) -> None:
     if action in ("clean", "preview"):
-        clean(stage, action == "preview")
+        clean(stage, None if action == "preview" else json.load(sys.stdin))
         return
     if action == "create":
         record = json.load(sys.stdin)

@@ -167,7 +167,10 @@ def test_interactive_error_and_plain_protocol(monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["few-sync", "backups", "clean", "--transient", "--dry-run"])
     assert cli.main() == 1
-    assert capsys.readouterr() == ("", "\033[31m❌ Error: A configured project is required\033[0m\n")
+    assert capsys.readouterr() == (
+        "",
+        "\033[31m❌ Error: No project configuration found. Use --all or --project <name>.\033[0m\n",
+    )
 
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     monkeypatch.setattr(sys, "argv", ["few-sync", "--version"])
@@ -199,19 +202,20 @@ def test_interactive_output(monkeypatch, capsys, tmp_path):
     exclusions.convert("*.log")
     assert "\033[33m⚠️ Rejected rules:" in capsys.readouterr().out
 
-    raw = "Remote staging: /tmp\nWould remove: a\nPreserved: b\nunknown"
-    cli.print_cleanup(raw, dry_run=True)
-    report = capsys.readouterr().out
-    assert "🔍 Would remove: a" in report and "⚠️ Preserved: b" in report
-    assert report.endswith("\nunknown")
+    from few_sync import cleanup, transfer
+
+    raw = b'{"candidates": {}, "preserved": {"/b": "active"}, "removed": []}'
+    monkeypatch.setattr(transfer, "stage_command", lambda *args: raw)
+    cleanup.stages([], "/project")
+    assert capsys.readouterr().out == "\033[33m⚠️ Preserved: /b (active)\033[0m\n"
     monkeypatch.setattr(sys.stdout, "isatty", lambda: False)
-    cli.print_cleanup(raw, dry_run=True)
-    assert capsys.readouterr().out == raw
+    cleanup.stages([], "/project")
+    assert capsys.readouterr().out == "Preserved: /b (active)\n"
 
 
 @pytest.mark.parametrize("flags", [[], ["--dry-run"]])
 def test_clean_empty_store(flags):
-    result = subprocess.run(["few-sync", "backups", "clean", *flags], capture_output=True, text=True)
+    result = subprocess.run(["few-sync", "backups", "clean", "--all", *flags], capture_output=True, text=True)
     assert result.returncode == 0
     assert result.stdout == ""
     assert result.stderr == "No backups eligible for removal.\n"

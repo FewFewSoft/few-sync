@@ -414,7 +414,7 @@ def test_backup_integrity_and_retention(enabled):
         if name == record["id"]:
             backups.write(copy, {**record, "version": 1}, "complete")
         invalid.append(copy)
-    result = run("backups", "clean")
+    result = assisted("backups", "clean", "--all", "--keep", "1", answers="y\n")
     assert result.returncode == 0
     assert all(str(path) in result.stderr and path.exists() for path in invalid)
     assert all(not path.exists() for path in folders[:2])
@@ -444,7 +444,7 @@ def test_rotation_and_clean(enabled):
     (store / ("a" * 32)).symlink_to(outside)
     assert "Would remove" in run("backups", "clean", "--dry-run").stderr
     assert old.exists()
-    assert run("backups", "clean").returncode == 0
+    assert assisted("backups", "clean", "--keep", "1", answers="y\n").returncode == 0
     assert not old.exists() and latest.exists()
     assert (outside / "keep").exists()
     assert len(list(store.glob("[0-9a-f]*"))) == 4
@@ -454,9 +454,16 @@ def test_lock(enabled):
     from few_sync.backups import lock
 
     local, _, store = enabled
+    store.mkdir(parents=True)
+    folder, record = backups.begin(
+        store, {"host": "alias", "path": "/remote"}, {"host": "local", "path": str(local)}, False
+    )
+    (folder / "files/a").touch()
+    record["manifest"] = manifest.inventory(folder / "files")
+    backups.write(folder, record, "complete")
     with lock(store, {"host": "local", "path": str(local)}):
         assert "busy" in run("pull").stderr
-        assert "busy" in run("backups", "clean").stderr
+        assert "busy" in assisted("backups", "clean", answers="y\n").stderr
 
 
 @pytest.mark.parametrize("failure, status", [(KeyboardInterrupt, 130), (ValueError, 1)])
@@ -552,8 +559,9 @@ def test_cleanup_rejects_changed_backups(enabled):
             shutil.rmtree(copy / "files")
             (copy / "files").symlink_to(local)
         metadata.write_text(json.dumps(record))
-    assert run("backups", "clean").returncode == 0
-    assert len(list(store.glob("[0-9a-f]*"))) == 4
+    assert assisted("backups", "clean", answers="y\n").returncode == 0
+    assert not folder.exists()
+    assert len(list(store.glob("[0-9a-f]*"))) == 3
     assert (local / "a").read_text() == "second"
 
 
@@ -600,7 +608,7 @@ def test_disable_preserves_history(enabled):
     assert not Path(record["stage"]).exists()
     assert record["stage"] not in result.stderr
     for flags in ([], ["--dry-run"]):
-        clean = run("backups", "clean", *flags)
+        clean = run("backups", "clean", "--keep", "1", *flags)
         assert clean.returncode == 0 and "No backups eligible" in clean.stderr
     assert "No backups eligible" not in run("backups", "list").stderr
     config = store.parent.parent / "conf/config.jsonc"
@@ -639,11 +647,11 @@ def test_retention_by_destination(enabled):
     old = old[:-1]
     latest = latest[:-1]
     assert len(list(store.glob("[0-9a-f]*"))) == 5
-    preview = run("backups", "clean", "--dry-run")
+    preview = run("backups", "clean", "--keep", "1", "--dry-run")
     assert preview.returncode == 0
     assert all(str(folder) in preview.stderr and folder.exists() for folder in old)
     assert all(str(folder) not in preview.stderr for folder in latest)
-    assert run("backups", "clean").returncode == 0
+    assert assisted("backups", "clean", "--keep", "1", answers="y\n").returncode == 0
     assert all(not folder.exists() for folder in old)
     assert all(folder.exists() for folder in latest)
     assert (local / "a").read_text() == "after"
@@ -685,8 +693,8 @@ def test_malformed_and_unfinished_inventory(enabled):
     invalid.append(linked)
     result = run("backups", "list")
     assert result.returncode == 0
-    assert str(folder) in result.stdout and '"incomplete"' in result.stdout
-    assert str(pending) in result.stdout and '"pending"' in result.stdout
+    assert str(folder) in result.stdout and "incomplete" in result.stdout
+    assert str(pending) in result.stdout and "pending" in result.stdout
     assert all(str(path) in result.stderr and str(path) not in result.stdout for path in invalid)
     assert run("backups", "clean").returncode == 0
     assert all(path.exists() for path in [folder, pending, *invalid])
@@ -1269,13 +1277,13 @@ def test_transient_cleanup(enabled, monkeypatch):
     for answer in ("n\n", ""):
         result = assisted(*args, answers=answer)
         assert result.returncode == 1 and "irreversible" in result.stdout
-        assert stage.exists()
+        assert stage.exists() and manifest.inventory(store) == before
     with manifest.stage_lock(stage):
-        assert "Preserved" in assisted(*args, answers="y\n").stdout
+        assert "Preserved" in assisted(*args, answers="n\n").stdout
         assert stage.exists()
     result = assisted(*args, answers="y\n")
     assert result.returncode == 0 and not stage.exists()
-    assert manifest.inventory(store) == before
+    assert not folder.exists() and "Removed 1 incomplete backup and 1 remote stage." in result.stderr
     assert other.exists() and unknown.is_symlink() and (local / "a").read_text() == "new"
 
 

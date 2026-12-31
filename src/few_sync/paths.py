@@ -66,7 +66,7 @@ def application_root(home: Path) -> tuple[Path, bool]:
     return root, True
 
 
-def resolve_paths(start: Path | None = None, *, project: Path | None = None, candidate=False) -> Paths:
+def resolve_paths(start: Path | None = None, *, project: Path | None = None, candidate=False, discover=True) -> Paths:
     if not Path.home().is_absolute():
         raise ValueError("Invalid home directory")
     home = Path.home().resolve(strict=True)
@@ -77,6 +77,9 @@ def resolve_paths(start: Path | None = None, *, project: Path | None = None, can
     for directory in (paths.root, paths.config.parent, paths.backups.parent, paths.backups):
         exists(directory, directory=True)
     exists(paths.config)
+
+    if not discover:
+        return paths
 
     cwd = (start or Path.cwd()).resolve(strict=True)
     if project is not None:

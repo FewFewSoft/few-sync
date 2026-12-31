@@ -2,21 +2,16 @@ import argparse
 import sys
 from pathlib import Path
 
-from few_sync import __version__, backups, bootstrap, inspection, transfer
+from few_sync import __version__, backups, bootstrap, cleanup, inspection, transfer
 from few_sync.config import load_config
-from few_sync.paths import exists, resolve_paths
+from few_sync.paths import resolve_paths
 from few_sync.presentation import message, resolve_context, write_stderr
 
 
-def print_cleanup(report: str, *, dry_run: bool) -> None:
-    style = "dry-run" if dry_run else "cleanup"
-    for line in report.splitlines(keepends=True):
-        if line.startswith("Preserved: "):
-            message("warning", line.rstrip("\n"), sys.stdout)
-        elif line.startswith(("Remote staging: ", "Would remove: ", "Removing: ")) or line == "No remote stages\n":
-            message(style, line.rstrip("\n"), sys.stdout)
-        else:
-            print(line, end="")
+def nonnegative(value: str) -> int:
+    if not value.isascii() or not value.isdecimal():
+        raise argparse.ArgumentTypeError("expected a nonnegative integer")
+    return int(value)
 
 
 _DESCRIPTION = "Synchronize projects over SSH with rsync and optional local recovery backups."
@@ -43,6 +38,13 @@ class MainParser(argparse.ArgumentParser):
         )
 
 
+def backup_scope(command: argparse.ArgumentParser, *, implicit=False) -> None:
+    scope = command.add_mutually_exclusive_group()
+    prefix = "implicit_" if implicit else ""
+    scope.add_argument("--all", dest=prefix + "all", action="store_true", help="Select all projects")
+    scope.add_argument("--project", dest=prefix + "project", metavar="NAME_OR_PATH", help="Select a specific project")
+
+
 def main() -> int:
     parser = MainParser(prog="few-sync", description=_DESCRIPTION, epilog=_TAGLINE)
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -50,11 +52,31 @@ def main() -> int:
     init = commands.add_parser("setup", help=_COMMANDS["setup"])
     init.add_argument("--non-interactive", action="store_true", help="Require existing global configuration")
     commands.add_parser("inspect", help=_COMMANDS["inspect"])
-    actions = commands.add_parser("backups", help=_COMMANDS["backups"]).add_subparsers(dest="action", required=True)
-    actions.add_parser("list")
-    clean = actions.add_parser("clean", allow_abbrev=False)
+    history = commands.add_parser(
+        "backups",
+        help=_COMMANDS["backups"],
+        allow_abbrev=False,
+        description="Manage local recovery backups.",
+        epilog=(
+            "backups defaults to list. List and clean default to the current project. "
+            "Outside a project, --all or --project is required. Place selectors after list or clean, "
+            "or directly after backups for implicit list. Transient cleanup requires the current project."
+        ),
+    )
+    backup_scope(history, implicit=True)
+    actions = history.add_subparsers(dest="action")
+    actions.add_parser("projects", help="List projects with backups", allow_abbrev=False)
+    listing = actions.add_parser("list", help="List backups (default)", allow_abbrev=False)
+    backup_scope(listing)
+    clean = actions.add_parser("clean", help="Clean backups after confirmation", allow_abbrev=False)
+    backup_scope(clean)
     clean.add_argument("--dry-run", action="store_true", help="Preview cleanup")
-    clean.add_argument("--transient", action="store_true", help="Clean only inactive remote stages for the SSH user")
+    clean.add_argument(
+        "--keep", type=nonnegative, metavar="N", help="Keep N newest complete backups per destination (default 0)"
+    )
+    clean.add_argument(
+        "--transient", action="store_true", help="Clean current incomplete backups and inactive stages for the SSH user"
+    )
     for direction in ("push", "pull"):
         sync = commands.add_parser(direction, help=_COMMANDS[direction], allow_abbrev=False)
         sync.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
@@ -69,6 +91,21 @@ def main() -> int:
         return 0
     if args.command == "push" and args.remove and args.force:
         parser.error("--remove is incompatible with --force")
+    discover = True
+    transient = False
+    if args.command == "backups":
+        if args.action is None:
+            args.action = "list"
+            args.all, args.project = args.implicit_all, args.implicit_project
+        elif args.implicit_all or args.implicit_project is not None:
+            history.error("Place --all or --project after list or clean.")
+        if args.action == "projects":
+            discover = False
+        else:
+            discover = not args.all and args.project is None
+            transient = args.action == "clean" and args.transient
+            if transient and (not discover or args.keep is not None):
+                clean.error("--transient is incompatible with --all, --project and --keep")
     try:
         if args.command in ("push", "pull"):
             if args.command == "push" and Path.cwd().resolve() == Path.home().resolve(strict=True):
@@ -81,46 +118,26 @@ def main() -> int:
             if status == 0 and not args.dry_run:
                 message("success", "Synchronization completed.", sys.stderr, interactive_only=True)
             return status
-        paths = resolve_paths()
+        paths = resolve_paths(discover=discover)
         if args.command == "setup":
             bootstrap.setup(paths, args.non_interactive)
             return 0
         if args.command == "inspect":
             inspection.show(paths)
             return 0
+        if args.command == "backups" and discover and paths.project is None:
+            raise ValueError("No project configuration found. Use --all or --project <name>.")
         settings, project = load_config(paths)
         if args.command == "backups":
-            if args.action == "list":
-                backups.manage(paths.backups, settings.retention, listing=True)
-            elif args.transient:
-                if project is None:
-                    raise ValueError("A configured project is required")
-                assert paths.project
-                host, value = project.effective(settings, paths.project.name)
-                ssh = transfer.connection(host, settings)
-                resolved = bootstrap.resolve_remote(ssh, value)
-                message("dry-run" if args.dry_run else "cleanup", f"Remote host: {host} ({resolved})", sys.stderr)
-                if not args.dry_run:
-                    bootstrap.confirm(
-                        "Remote stages may contain unretrieved files. Deletion is irreversible. Continue?"
-                    )
-                    if resolve_paths() != paths or load_config(paths) != (settings, project):
-                        raise ValueError("Configuration changed during cleanup")
-                    if bootstrap.resolve_remote(ssh, value) != resolved:
-                        raise ValueError("Remote project changed during cleanup")
-                action = "preview" if args.dry_run else "clean"
-                report = transfer.stage_command(ssh, resolved, action).decode()
-                print_cleanup(report, dry_run=args.dry_run)
+            if discover and project is None:
+                raise ValueError("No project configuration found. Use --all or --project <name>.")
+            selector = args.project if args.action != "projects" else None
+            if args.action == "clean":
+                cleanup.run(
+                    paths, settings, project, selector, args.keep or 0, transient=transient, dry_run=args.dry_run
+                )
             else:
-                eligible = False
-                if args.dry_run:
-                    message("dry-run", "Dry run", sys.stderr, interactive_only=True)
-                    eligible = backups.manage(paths.backups, settings.retention, dry_run=True)
-                elif exists(paths.backups, directory=True):
-                    with backups.lock(paths.backups):
-                        eligible = backups.manage(paths.backups, settings.retention)
-                if not eligible:
-                    message("dry-run" if args.dry_run else "cleanup", "No backups eligible for removal.", sys.stderr)
+                backups.history(paths.backups, args.action, paths.project, selector)
             return 0
     except EOFError:
         message("warning", "Cancelled: end of input", sys.stderr)

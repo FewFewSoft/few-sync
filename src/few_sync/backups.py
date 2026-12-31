@@ -2,26 +2,31 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
+import subprocess
 import sys
 import uuid
+from collections import Counter
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .config import _project, _unique
 from .manifest import backup_name, inventory, probe_storage, stage_path
-from .presentation import message
+from .paths import exists
+from .presentation import colorize, message
 
 
 @contextmanager
-def lock(store: Path, destination: dict[str, str] | None = None):
+def lock(store: Path, destination: dict[str, str] | None = None, *, create=True):
     if os.name != "posix":
         raise ValueError("Backup locking requires POSIX")
     import fcntl
 
-    store.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if create:
+        store.mkdir(mode=0o700, parents=True, exist_ok=True)
     if store.resolve(strict=True) != store:
         raise ValueError(f"Unsafe storage: {store}")
     directory = os.open(store, os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -42,6 +47,8 @@ def lock(store: Path, destination: dict[str, str] | None = None):
             raise RuntimeError(
                 "Backup storage or destination is busy. Wait for the other operation to finish and retry."
             ) from error
+        if not os.path.samestat(os.fstat(directory), store.lstat()):
+            raise ValueError("Backup storage changed")
         yield
     finally:
         if handle is not None:
@@ -185,34 +192,176 @@ def read(folder: Path) -> dict:
     return record
 
 
-def manage(store: Path, retention: int, *, listing=False, dry_run=False, destination=None) -> bool:
+def local_path(record: dict) -> Path:
+    return Path(record["source" if record["direction"] == "push" else "destination"]["path"])
+
+
+def records(store: Path, *, warn=True) -> dict[Path, dict]:
     if store.resolve() != store:
         raise ValueError(f"Unsafe storage: {store}")
-    if not store.exists():
-        return False
-    groups = {}
+    result = {}
+    if not exists(store, directory=True):
+        return result
     for folder in sorted(store.iterdir()):
         if folder.name.startswith(".lock-"):
             continue
         try:
-            record = read(folder)
+            result[folder] = read(folder)
         except (ValueError, OSError, RecursionError):
-            if listing or destination is None:
+            if warn:
                 message("warning", f"Unrecognized: {folder}", sys.stderr)
-            continue
-        if listing:
-            print(f"{folder} {json.dumps(record, sort_keys=True)}")
-        elif record["state"] == "complete" and (destination is None or record["destination"] == destination):
-            key = tuple(sorted(record["destination"].items()))
-            groups.setdefault(key, []).append((datetime.fromisoformat(record["date"]), record["id"], folder, record))
-    eligible = False
+    return result
+
+
+def newest(record: dict) -> tuple[datetime, str]:
+    return datetime.fromisoformat(record["date"]), record["id"]
+
+
+def select_project(selector: str, projects: set[Path]) -> Path:
+    if selector in (".", "..") or os.sep in selector or (os.altsep and os.altsep in selector):
+        target = Path(selector).resolve()
+        matches = [target] if target in projects else []
+    else:
+        matches = sorted(path for path in projects if path.name == selector)
+    if not matches:
+        raise ValueError(f"No backups found for project {selector!r}.")
+    if len(matches) > 1:
+        choices = "\n".join(str(path) for path in matches)
+        raise ValueError(f"Ambiguous project {selector!r}. Use --project with one of these paths:\n{choices}")
+    return matches[0]
+
+
+def age(date: datetime, now: datetime, *, compact=False) -> str:
+    seconds = (now - date).total_seconds()
+    if seconds < 0:
+        return "in the future"
+    for unit, duration in (
+        ("year", 365 * 86400),
+        ("month", 30 * 86400),
+        ("week", 7 * 86400),
+        ("day", 86400),
+        ("hour", 3600),
+        ("minute", 60),
+        ("second", 1),
+    ):
+        if seconds >= duration or duration == 1:
+            count = int(seconds // duration)
+            if compact and unit in ("minute", "second"):
+                return f"{count} {unit[:3]} ago"
+            return f"{count} {unit}{'' if count == 1 else 's'} ago"
+    raise ValueError("Invalid backup date")
+
+
+def count_label(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def page(lines: list[str]) -> None:
+    output = "\n".join(lines) + "\n"
+    if sys.stdout.isatty() and os.getenv("TERM") != "dumb":
+        try:
+            explicit = shlex.split(os.getenv("PAGER", ""))
+        except ValueError:
+            explicit = []
+        for pager in (explicit, ["less", "-R", "-F", "-X"]):
+            if not pager:
+                continue
+            try:
+                sys.stdout.flush()
+                subprocess.run(pager, input=output, text=True, check=False)
+                return
+            except OSError:
+                continue
+    try:
+        sys.stdout.write(output)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        with open(os.devnull, "w") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+
+
+def show(entries: dict[Path, dict], project: Path | None, *, catalog: bool) -> None:
+    now = datetime.now(UTC)
+    lines = []
+    ordered = sorted(entries, key=lambda folder: newest(entries[folder]), reverse=True)
+    if catalog:
+        projects: dict[Path, list[datetime]] = {}
+        for folder in ordered:
+            record = entries[folder]
+            projects.setdefault(local_path(record), []).append(newest(record)[0])
+        if not projects:
+            lines.append("No projects with backups.")
+        paths = sorted(projects)
+        paths.sort(key=lambda path: projects[path][0], reverse=True)
+        for path in paths:
+            dates = projects[path]
+            name = colorize(path.name, 34, sys.stdout)
+            lines.append(f"{name}  {age(dates[0], now)}  {count_label(len(dates), 'backup')}")
+            lines.append("  " + colorize(str(path), 90, sys.stdout))
+    else:
+        folders = [folder for folder in ordered if project is None or local_path(entries[folder]) == project]
+        if not folders:
+            lines.append(f"No backups found for {project.name if project else 'any project'}.")
+            if project and any(local_path(record).name == project.name for record in entries.values()):
+                lines.append("  " + colorize(str(project), 90, sys.stdout))
+        icons = {"complete": "✅", "incomplete": "❌", "pending": "⏳"}
+        interactive = sys.stdout.isatty() and os.getenv("TERM") != "dumb"
+        try:
+            "✅❌⏳—".encode(sys.stdout.encoding or "ascii")
+        except UnicodeEncodeError:
+            interactive = False
+        names = Counter(path.name for path in {local_path(entries[f]) for f in folders})
+        for folder in folders:
+            record = entries[folder]
+            direction = record["direction"].upper()
+            if interactive:
+                direction = colorize(direction, 36, sys.stdout)
+            state = icons[record["state"]] if interactive else record["state"]
+            fields = [direction, state, age(newest(record)[0], now, compact=True)]
+            if project is None:
+                path = local_path(record)
+                fields.append(str(path) if names[path.name] > 1 else path.name)
+            files = "—" if interactive else "unknown files"
+            if "manifest" in record:
+                files = count_label(sum(v.startswith("file:") for v in record["manifest"].values()), "file")
+            lines.append("  ".join([*fields, files]))
+            lines.append("  " + (colorize(str(folder), 90, sys.stdout) if interactive else str(folder)))
+    page(lines)
+
+
+def excess(entries: dict[Path, dict], retention: int, project: Path | None, destination=None):
+    groups: dict[tuple[str, str], list[Path]] = {}
+    for folder, record in entries.items():
+        target = record["destination"]
+        if record["state"] == "complete" and (destination is None or target == destination):
+            groups.setdefault((target["host"], target["path"]), []).append(folder)
     for group in groups.values():
-        for _, _, folder, record in sorted(group, reverse=True)[retention:]:
-            eligible = True
-            message("cleanup", f"{'Would remove' if dry_run else 'Removing'}: {folder}", sys.stderr)
-            if not dry_run:
-                if not shutil.rmtree.avoids_symlink_attacks or read(folder) != record:
-                    raise ValueError(f"Unsafe cleanup: {folder}")
-                write(folder, record, "incomplete")
-                shutil.rmtree(folder)
-    return eligible
+        for folder in sorted(group, key=lambda path: newest(entries[path]), reverse=True)[retention:]:
+            if project is None or local_path(entries[folder]) == project:
+                yield folder
+
+
+def manage(store: Path, retention: int, *, destination: dict) -> None:
+    entries = records(store, warn=False)
+    for folder in excess(entries, retention, None, destination):
+        record = entries[folder]
+        message("cleanup", f"Removing: {folder}", sys.stderr)
+        try:
+            if not shutil.rmtree.avoids_symlink_attacks or read(folder) != record:
+                raise ValueError("Unsafe cleanup")
+            write(folder, record, "incomplete")
+            shutil.rmtree(folder)
+        except (ValueError, OSError, RecursionError) as error:
+            raise ValueError(f"{folder}: {error}") from error
+
+
+def scoped(store: Path, project: Path | None, selector: str | None, *, warn=True):
+    entries = records(store, warn=warn)
+    if selector is not None:
+        project = select_project(selector, {local_path(record) for record in entries.values()})
+    return entries, project
+
+
+def history(store: Path, action: str, project: Path | None, selector: str | None) -> None:
+    entries, project = scoped(store, project, selector)
+    show(entries, project, catalog=action == "projects")
