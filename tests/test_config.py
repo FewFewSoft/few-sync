@@ -143,7 +143,8 @@ def test_setup(workspace, monkeypatch):
         if args:
             assert f"{'Global configuration':21}  Not found" in result.stdout
         else:
-            assert str(paths.config) in result.stdout
+            assert result.stdout.startswith("usage: few-sync ")
+            assert str(paths.config) not in result.stdout
     command = ["few-sync", "setup", "--non-interactive"]
     missing = subprocess.run(command, capture_output=True, text=True)
     assert missing.returncode == 1 and "remote.host" in missing.stderr
@@ -223,14 +224,17 @@ def test_local_read_only(workspace, monkeypatch, capsys, args, configured):
     assert main() == 0
     assert snapshot() == before
     output = capsys.readouterr().out
-    assert str(workspace) in output
-    assert "rsync" in output and "ssh" in output
     if args:
+        assert str(workspace) in output
+        assert "rsync" in output and "ssh" in output
         assert "alias:/srv/project" in output and "tmp/" in output
         assert any(
             line.split()[:2] == ["backups.retention", str(3 if configured else 10)] for line in output.splitlines()
         )
         assert ("*.log" in output) == configured
+    else:
+        assert output.startswith("usage: few-sync ")
+        assert str(workspace) not in output
 
 
 @pytest.mark.parametrize("answers", ["", "n\n", "y\n", "y\n\n\n"])

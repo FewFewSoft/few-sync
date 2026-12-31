@@ -1,5 +1,4 @@
 import argparse
-import shutil
 import sys
 from pathlib import Path
 
@@ -65,6 +64,9 @@ def main() -> int:
                 "--remove", action="store_true", help="Permanently delete the remote project without backup"
             )
     args = parser.parse_args()
+    if args.command is None:
+        parser.print_help()
+        return 0
     if args.command == "push" and args.remove and args.force:
         parser.error("--remove is incompatible with --force")
     try:
@@ -120,13 +122,6 @@ def main() -> int:
                 if not eligible:
                     message("dry-run" if args.dry_run else "cleanup", "No backups eligible for removal.", sys.stderr)
             return 0
-        print(f"Global configuration: {paths.config} ({'present' if exists(paths.config) else 'missing'})")
-        print(f"Project root: {paths.project or 'none'}")
-        for name, executable in (("rsync", settings.rsync), ("ssh", settings.ssh)):
-            if shutil.which(executable):
-                print(f"{name}: {executable} (available)")
-            else:
-                message("error", f"{name}: {executable} (not found)", sys.stdout)
     except EOFError:
         message("warning", "Cancelled: end of input", sys.stderr)
         return 1

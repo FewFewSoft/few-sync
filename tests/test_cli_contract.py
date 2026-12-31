@@ -25,13 +25,21 @@ def profile(tmp_path, monkeypatch):
     return tmp_path
 
 
-@pytest.mark.parametrize("flag", ["-h", "--help"])
-def test_help_contract(monkeypatch, capsys, flag):
+@pytest.mark.parametrize("args", [[], ["-h"], ["--help"]])
+def test_help_contract(monkeypatch, capsys, args):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Help must not resolve or read configuration")
+
+    monkeypatch.setattr(cli, "resolve_paths", forbidden)
+    monkeypatch.setattr(cli, "load_config", forbidden)
     monkeypatch.setenv("COLUMNS", "120")
-    monkeypatch.setattr(sys, "argv", ["few-sync", flag])
-    with pytest.raises(SystemExit) as result:
-        cli.main()
-    assert result.value.code == 0
+    monkeypatch.setattr(sys, "argv", ["few-sync", *args])
+    if args:
+        with pytest.raises(SystemExit) as result:
+            cli.main()
+        assert result.value.code == 0
+    else:
+        assert cli.main() == 0
     assert capsys.readouterr() == ((FIXTURES / "help.txt").read_text(), "")
 
 

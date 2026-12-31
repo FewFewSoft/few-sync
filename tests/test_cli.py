@@ -187,7 +187,7 @@ def test_interactive_output(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["few-sync", "inspect"])
-    monkeypatch.setattr(cli.shutil, "which", lambda name: None if name == "rsync" else name)
+    monkeypatch.setattr("shutil.which", lambda name: None if name == "rsync" else name)
     assert cli.main() == 0
     report = capsys.readouterr().out
     assert "\033[90mrsync\033[0m \033[31m❌\033[0m" in report
